@@ -1,0 +1,35 @@
+:root {
+  --soft-white: #fafaf8;
+  --ink: #1a1a1a;
+  --grey: #b5b5b5;
+  --grey-text: #5c5c5c;
+}
+
+body {
+  background: var(--soft-white);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+}
+
+a {
+  color: var(--ink);
+}
+
+a:hover {
+  color: var(--grey-text);
+}
+
+.site-header {
+  border-bottom: 1px solid var(--ink);
+}
+
+.site-name {
+  font-size: 1.25rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.site-footer {
+  border-top: 1px solid var(--grey);
+  color: var(--grey-text);
+}

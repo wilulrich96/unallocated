@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "unallocated",
+      "runtimeExecutable": "C:/Users/willu/code/atomic_case_study/venv/Scripts/python.exe",
+      "runtimeArgs": ["C:/Users/willu/code/atomic_case_study/app.py"],
+      "port": 5000
+    }
+  ]
+}
