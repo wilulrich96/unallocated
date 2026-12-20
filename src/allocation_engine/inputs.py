@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-REQUIRED_FILES = ("demand.csv", "item_location.csv", "lanes.csv", "settings.csv")
+REQUIRED_FILES = ("demand.csv", "item_location.csv", "settings.csv")
 
 # file -> (required columns, optional columns)
 COLUMNS = {
@@ -192,9 +192,10 @@ def load_inputs(inputs_dir):
         if flag == "true":
             genesis.add(key)
 
-    # lanes.csv
+    # lanes.csv (optional: without it, each location only uses its own stock and production)
     lanes, seen = [], {}
-    for line_no, row in _read(inputs_dir / "lanes.csv", check):
+    lanes_path = inputs_dir / "lanes.csv"
+    for line_no, row in (_read(lanes_path, check) if lanes_path.is_file() else []):
         where = f"lanes.csv line {line_no}"
         item = check.text(where, row, "item")
         src = check.text(where, row, "from_location")

@@ -43,7 +43,12 @@ location can be left out.
 | genesis | `TRUE` if the location can make new units of the item, otherwise `FALSE` |
 | onhand_qty | Units on hand at the plan start. Blank means 0. |
 
+## Optional files
+
 ### lanes.csv
+
+Without this file, demand at each location can only use that location's own stock
+and production, as in a single-factory plan.
 
 | column | meaning |
 |---|---|
@@ -53,7 +58,6 @@ location can be left out.
 | lead_time_days | Days from ship to arrival, 0 or more |
 | priority | *Optional.* Lower numbers are tried first. Blank or missing means 1. |
 
-## Optional file
 
 ### capacity.csv
 

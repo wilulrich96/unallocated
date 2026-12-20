@@ -181,6 +181,15 @@ A,dc,2024-06-30,1
             run_project(folder)
         self.assertEqual(caught.exception.problems, ["missing required file: demand.csv"])
 
+    def test_lanes_are_optional(self):
+        folder = self.project(demand_csv="item,location,need_date,demand_qty\nA,plant,2024-06-30,3\nA,store,2024-06-30,1")
+        (folder / "solver_inputs" / "lanes.csv").unlink()
+        rows = read(run_project(folder), "demand_fulfillment.csv")
+        # the plant makes its own demand; the store has 1 on hand and nothing can ship to it
+        self.assertEqual([(r["location"], r["on_time_qty"], r["unfilled_qty"]) for r in rows],
+                         [("plant", "3", "0"), ("store", "1", "0")])
+        self.assertEqual(read(run_project(folder, "again"), "planned_shipments.csv"), [])
+
     def test_existing_scenario_needs_overwrite(self):
         folder = self.project(demand_csv="item,location,need_date,demand_qty\nA,store,2024-06-30,1")
         run_project(folder)

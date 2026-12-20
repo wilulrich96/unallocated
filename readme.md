@@ -29,7 +29,7 @@ Column names must match exactly. Dates are `YYYY-MM-DD` or `M/D/YYYY`, and quant
 | `settings.csv` | yes | `setting`, `value` | `plan_start_date`: the first day anything can ship or be made |
 | `demand.csv` | yes | `item`, `location`, `need_date`, `demand_qty` | What's needed, where and by when |
 | `item_location.csv` | yes | `item`, `location`, `genesis`, `onhand_qty` | Stock on hand, and whether a location can make the item (`genesis` TRUE/FALSE) |
-| `lanes.csv` | yes | `item`, `from_location`, `to_location`, `lead_time_days`, optional `priority` | Which locations ship to each other. Lower `priority` is tried first. |
+| `lanes.csv` | no | `item`, `from_location`, `to_location`, `lead_time_days`, optional `priority` | Which locations ship to each other. Lower `priority` is tried first. Leave it out for a single-location plan. |
 | `capacity.csv` | no | `item`, `location`, `date`, `capacity_qty` | Limits on what a genesis location can make each day. Without it, production is unlimited. |
 
 ## How it allocates
