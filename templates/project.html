@@ -65,6 +65,21 @@
       </div>
       {% else %}
       <h1 class="h4">{{ sections[section] }}</h1>
+      {% if section == "solver_inputs" %}
+      <p>The cleaned data the solver will use:</p>
+      <ul>
+        <li><strong>Demand:</strong> open orders and sales forecast, by week</li>
+        <li><strong>Inventory:</strong> stock on hand at each location</li>
+        <li><strong>Capacity:</strong> how much the plant can build each week</li>
+        <li><strong>Lanes:</strong> which locations ship to each other, and how long it takes</li>
+      </ul>
+      {% elif section == "solver_outputs" %}
+      <p>The results of each scenario that has been run:</p>
+      <ul>
+        <li><strong>Unconstrained:</strong> what it would take to meet all demand</li>
+        <li><strong>Constrained:</strong> what can be met with the stock and capacity available</li>
+      </ul>
+      {% endif %}
       <p class="text-grey">No files yet. CSVs saved in <code>projects/{{ project }}/{{ section }}/</code> will show up here.</p>
       {% endif %}
     </div>
