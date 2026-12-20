@@ -1,0 +1,11 @@
+metric,value
+plan_start_date,2026-09-07
+demand_lines,3886
+demand_units,85553
+units_on_time,75778
+units_late,9775
+units_unfilled,0
+fill_rate_pct,100.0
+on_time_rate_pct,88.6
+planned_shipments,4769
+units_shipped,170071

@@ -76,7 +76,7 @@ def build_tables(result):
         totals["late"] += late
         totals["unfilled"] += unfilled
 
-    # Capacity utilisation for every genesis location
+    # Capacity utilisation for every genesis location (only when capacity.csv gave any limits)
     capacity_rows = []
     for key in sorted(inputs.genesis):
         made = result.production.get(key, {})
@@ -107,7 +107,7 @@ def build_tables(result):
         ["units_shipped", sum(r[-1] for r in shipment_rows)],
     ]
 
-    return {
+    tables = {
         "demand_fulfillment.csv": (
             ["demand_id", "item", "location", "need_date", "demand_qty", "on_time_qty",
              "late_qty", "unfilled_qty", "last_arrival_date", "max_days_late", "status"],
@@ -130,6 +130,10 @@ def build_tables(result):
         ),
         "run_summary.csv": (["metric", "value"], summary_rows),
     }
+    if not inputs.capacity:
+        # No capacity inputs, so production is unlimited and there's nothing to report against
+        del tables["capacity_utilization.csv"]
+    return tables
 
 
 def write_tables(tables, folder):
@@ -138,3 +142,78 @@ def write_tables(tables, folder):
             writer = csv.writer(f, lineterminator="\n")
             writer.writerow(header)
             writer.writerows(rows)
+
+
+OUTPUT_FILES = {
+    "demand_fulfillment.csv": "On-time, late and unfilled units for each demand line",
+    "planned_shipments.csv": "Every shipment: lane, ship and arrival dates, units",
+    "item_location_pegging.csv": "Which supply source each demand line's units came from",
+    "capacity_utilization.csv": "Production at each genesis location against its capacity",
+    "run_summary.csv": "The headline numbers in Results",
+}
+
+
+def write_summary(tables, inputs, scenario, folder):
+    """summary.md: basic facts about the run, shown as the scenario's Summary page."""
+    metrics = dict(tables["run_summary.csv"][1])
+    header, rows = tables["demand_fulfillment.csv"]
+    col = {name: i for i, name in enumerate(header)}
+    status_lines, status_units = {}, {}
+    for row in rows:
+        status = row[col["status"]]
+        status_lines[status] = status_lines.get(status, 0) + 1
+        status_units[status] = status_units.get(status, 0) + row[col["demand_qty"]]
+
+    def n(value):
+        return f"{value:,}" if isinstance(value, int) else str(value)
+
+    capacity_days = sum(len(days) for days in inputs.capacity.values())
+    lines = [
+        f"# Scenario summary: {scenario}",
+        "",
+        f"Plan start **{metrics['plan_start_date']}**. "
+        f"{n(metrics['demand_lines'])} demand lines for {n(metrics['demand_units'])} units.",
+        "",
+        "![Fill rate](run_summary.png)",
+        "",
+        "## Results",
+        "",
+        "| measure | value |",
+        "|---|---|",
+        f"| Fill rate | {metrics['fill_rate_pct']}% |",
+        f"| On-time rate | {metrics['on_time_rate_pct']}% |",
+        f"| Units on time | {n(metrics['units_on_time'])} |",
+        f"| Units late | {n(metrics['units_late'])} |",
+        f"| Units unfilled | {n(metrics['units_unfilled'])} |",
+        f"| Planned shipments | {n(metrics['planned_shipments'])} |",
+        f"| Units shipped (all lanes) | {n(metrics['units_shipped'])} |",
+        "",
+        "## Demand lines by status",
+        "",
+        "A line is late if any of its units arrive late, so these units don't match the results above.",
+        "",
+        "| status | lines | units |",
+        "|---|---|---|",
+    ]
+    for status in ("on time", "late", "partly filled", "unfilled"):
+        if status in status_lines:
+            lines.append(f"| {status} | {n(status_lines[status])} | {n(status_units[status])} |")
+    lines += [
+        "",
+        "## Inputs used",
+        "",
+        "| input | count |",
+        "|---|---|",
+        f"| Demand lines | {n(len(inputs.demand))} |",
+        f"| Item-locations with stock | {n(len(inputs.onhand))} ({n(sum(inputs.onhand.values()))} units) |",
+        f"| Genesis item-locations | {n(len(inputs.genesis))} |",
+        f"| Lanes | {n(len(inputs.lanes))} |",
+        f"| Capacity days | {n(capacity_days) if capacity_days else 'none (production unlimited)'} |",
+        "",
+        "## Output files",
+        "",
+        "| file | what it holds |",
+        "|---|---|",
+    ]
+    lines += [f"| `{name}` | {about} |" for name, about in OUTPUT_FILES.items() if name in tables]
+    (folder / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")

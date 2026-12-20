@@ -96,7 +96,7 @@ The same inputs always give byte-for-byte identical outputs.
 | `demand_fulfillment.csv` | Demand line: on-time, late and unfilled units, and a status |
 | `planned_shipments.csv` | Shipment: item, lane, ship and arrival dates, and units. Demand lines sharing a lane and dates are combined. |
 | `item_location_pegging.csv` | Units pegged from a supply source to a demand line, with the route and shipment IDs |
-| `capacity_utilization.csv` | Genesis location and production day: capacity, units used and utilization |
+| `capacity_utilization.csv` | Genesis location and production day: capacity, units used and utilization. Only written when `capacity.csv` is given. |
 | `run_summary.csv` | Overall metric, such as fill rate and units shipped |
 
 ## Running it

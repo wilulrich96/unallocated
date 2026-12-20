@@ -5,7 +5,8 @@ import shutil
 from pathlib import Path
 
 from .inputs import load_inputs
-from .outputs import build_tables, write_tables
+from .charts import write_charts
+from .outputs import build_tables, write_summary, write_tables
 from .solver import solve
 
 DEFAULT_SCENARIO = "base"
@@ -34,6 +35,8 @@ def scenario_exists(project_dir, scenario):
 def run_project(project_dir, scenario=DEFAULT_SCENARIO, overwrite=False):
     """Solve projects/<name>/solver_inputs and write projects/<name>/solver_outputs/<scenario>/.
 
+    Writes each output CSV, a PNG chart beside it, and summary.md.
+
     Raises InputError if the inputs are wrong, ScenarioExists if the scenario has results
     and overwrite is False, and ValueError for a bad scenario name. Returns the output
     folder. Nothing is written unless the whole run succeeds.
@@ -46,7 +49,8 @@ def run_project(project_dir, scenario=DEFAULT_SCENARIO, overwrite=False):
     if target.exists() and not overwrite:
         raise ScenarioExists(scenario)
 
-    tables = build_tables(solve(load_inputs(project_dir / "solver_inputs")))
+    inputs = load_inputs(project_dir / "solver_inputs")
+    tables = build_tables(solve(inputs))
 
     # Write to a temporary folder first, then swap it in
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -55,6 +59,8 @@ def run_project(project_dir, scenario=DEFAULT_SCENARIO, overwrite=False):
         shutil.rmtree(staging)
     staging.mkdir()
     write_tables(tables, staging)
+    write_charts(tables, staging)
+    write_summary(tables, inputs, scenario, staging)
     if target.exists():
         shutil.rmtree(target)
     staging.rename(target)

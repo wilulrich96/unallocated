@@ -33,6 +33,12 @@
     </div>
 
     <nav class="sidebar-nav" id="sidebar-nav" aria-label="Project files">
+      {% for name, title in pages %}
+      <div class="sidebar-section-row{% if name == page %} active{% endif %}">
+        <a class="sidebar-section" href="{{ url_for('project_doc', project=project, page=name) }}"
+           {% if name == page %}aria-current="page"{% endif %}>{{ title }}</a>
+      </div>
+      {% endfor %}
       {% for key, label in sections.items() %}
       <div class="sidebar-section-row{% if key == section %} active{% endif %}">
         <a class="sidebar-section"
@@ -57,7 +63,7 @@
         {% set current = key == section and f == filename %}
         <li><a href="{{ url_for('project_page', project=project, section=key, filename=f) }}"
                class="{% if folder %}nested{% endif %}{% if current %} active{% endif %}"
-               {% if current %}aria-current="page"{% endif %}>{{ name }}</a></li>
+               {% if current %}aria-current="page"{% endif %}>{{ "Summary" if name == "summary.md" else name }}</a></li>
         {% endfor %}
       </ul>
       {% endif %}
@@ -69,8 +75,16 @@
 
   <main class="project-main">
     <div class="p-4">
-      {% if table %}
+      {% if page_html %}
+      <article class="summary project-doc">
+        {{ page_html|safe }}
+      </article>
+      {% elif table %}
       <h1 class="h4">{{ filename }}</h1>
+
+      {% if chart %}
+      <img class="output-chart" src="{{ chart }}" alt="Chart of {{ filename }}">
+      {% endif %}
 
       {% if summary %}
       <section class="summary" aria-label="Summary">

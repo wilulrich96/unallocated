@@ -30,6 +30,7 @@ SUMMARIES_FOLDER = "data_summaries"  # summaries/<csv name>.md, e.g. capacity_pl
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}
 
 # Sidebar sections: folder name inside each project -> label on the page
+SCENARIO_SUMMARY = "summary.md"
 SECTIONS = {
     "raw": "Raw Data",
     "solver_inputs": "Solver Inputs",
@@ -45,16 +46,18 @@ def list_projects():
 
 
 def list_csvs(project, section):
-    """CSV paths in one section of a project (empty if the folder doesn't exist).
+    """File paths in one section of a project (empty if the folder doesn't exist).
 
     Files directly in the folder come first, then files one folder down, such as
     solver_outputs/base/demand_fulfillment.csv, listed as "base/demand_fulfillment.csv".
+    A folder's summary.md (the scenario summary the solver writes) comes first in its group.
     """
     folder = PROJECTS_DIR / project / section
     top = sorted((p.name for p in folder.glob("*.csv")), key=str.lower)
+    nested = [p for pattern in ("[!.]*/*.csv", f"[!.]*/{SCENARIO_SUMMARY}") for p in folder.glob(pattern)]
     nested = sorted(
-        (p.relative_to(folder).as_posix() for p in folder.glob("[!.]*/*.csv")),
-        key=lambda path: (path.split("/")[0].lower(), path.lower()),
+        (p.relative_to(folder).as_posix() for p in nested),
+        key=lambda path: (path.split("/")[0].lower(), not path.endswith(".md"), path.lower()),
     )
     return top + nested
 
@@ -94,29 +97,30 @@ class _GitHubStyleLists(Preprocessor):
 class _TidySummary(Treeprocessor):
     """Cleans up a rendered summary before it goes on the page.
 
-    - Drops the first heading if it only repeats the file name.
+    - Drops the first heading if it only repeats the file name (when filename is given).
     - Points images at the project's files, and drops images whose file doesn't exist.
+      Image paths are relative to the markdown file's folder (base_dir).
     - Drops table header rows that are completely empty (`| | |`).
     """
 
-    def __init__(self, md, project, filename):
+    def __init__(self, md, project, base_dir, filename=None):
         super().__init__(md)
         self.project = project
+        self.base_dir = base_dir
         self.filename = filename
 
     def run(self, root):
         first = root[0] if len(root) else None
-        if first is not None and first.tag == "h1":
+        if self.filename and first is not None and first.tag == "h1":
             title = "".join(first.itertext()).strip()
             if title in (self.filename, Path(self.filename).stem):
                 root.remove(first)
 
         project_dir = (PROJECTS_DIR / self.project).resolve()
-        summaries_dir = project_dir / SUMMARIES_FOLDER
         parents = {child: parent for parent in root.iter() for child in parent}
 
         for img in list(root.iter("img")):
-            target = (summaries_dir / img.get("src", "")).resolve()
+            target = (self.base_dir / img.get("src", "")).resolve()
             usable = (
                 target.is_relative_to(project_dir)
                 and target.suffix.lower() in IMAGE_TYPES
@@ -139,14 +143,24 @@ class _TidySummary(Treeprocessor):
 
 
 class _TidySummaryExtension(Extension):
-    def __init__(self, project, filename):
+    def __init__(self, project, base_dir, filename=None):
         super().__init__()
         self.project = project
+        self.base_dir = base_dir
         self.filename = filename
 
     def extendMarkdown(self, md):
         md.preprocessors.register(_GitHubStyleLists(md), "github_style_lists", 25)
-        md.treeprocessors.register(_TidySummary(md, self.project, self.filename), "tidy_summary", 0)
+        md.treeprocessors.register(
+            _TidySummary(md, self.project, self.base_dir, self.filename), "tidy_summary", 0
+        )
+
+
+def render_markdown(project, path, filename=None):
+    text = path.read_text(encoding="utf-8-sig")
+    return markdown.markdown(
+        text, extensions=["tables", _TidySummaryExtension(project, path.parent, filename)]
+    )
 
 
 def render_summary(project, filename):
@@ -154,10 +168,23 @@ def render_summary(project, filename):
     path = PROJECTS_DIR / project / SUMMARIES_FOLDER / f"{Path(filename).stem}.md"
     if not path.is_file():
         return None
-    text = path.read_text(encoding="utf-8-sig")
-    return markdown.markdown(
-        text, extensions=["tables", _TidySummaryExtension(project, filename)]
-    )
+    return render_markdown(project, path, filename)
+
+
+def list_pages(project):
+    """Markdown files in the project folder, such as transformation_summary.md.
+
+    Returns [(page name, title)], where the title is the file's first "# " heading.
+    """
+    pages = []
+    for path in sorted((PROJECTS_DIR / project).glob("*.md"), key=lambda p: p.name.lower()):
+        title = path.stem.replace("_", " ").capitalize()
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            if line.startswith("# "):
+                title = line[2:].strip()
+                break
+        pages.append((path.stem, title))
+    return pages
 
 
 @app.route("/")
@@ -179,9 +206,15 @@ def project_page(project, section="raw", filename=None):
     elif filename is not None and filename not in files:
         abort(404)
 
-    table = None
-    if filename:
-        header, rows = read_csv(PROJECTS_DIR / project / section / filename)
+    table = page_html = chart = None
+    path = PROJECTS_DIR / project / section / (filename or "")
+    if filename and filename.endswith(".md"):
+        page_html = render_markdown(project, path)
+    elif filename:
+        if path.with_suffix(".png").is_file():
+            chart = url_for("project_asset", project=project,
+                            path=f"{section}/{Path(filename).with_suffix('.png').as_posix()}")
+        header, rows = read_csv(path)
         pages = max(1, -(-len(rows) // ROWS_PER_PAGE))  # round up
         page = min(max(request.args.get("page", 1, type=int), 1), pages)
         start = (page - 1) * ROWS_PER_PAGE
@@ -201,8 +234,12 @@ def project_page(project, section="raw", filename=None):
         sections=SECTIONS,
         section=section,
         section_files=section_files,
+        pages=list_pages(project),
+        page=None,
+        page_html=page_html,
+        chart=chart,
         filename=filename,
-        summary=render_summary(project, filename) if filename else None,
+        summary=render_summary(project, filename) if table else None,
         table=table,
     )
 
@@ -213,6 +250,30 @@ def project_asset(project, path):
     if project not in list_projects() or Path(path).suffix.lower() not in IMAGE_TYPES:
         abort(404)
     return send_from_directory(PROJECTS_DIR / project, path)
+
+
+@app.route("/projects/<project>/pages/<page>")
+def project_doc(project, page):
+    """A markdown page from the project folder, such as the transformation summary."""
+    if project not in list_projects():
+        abort(404)
+    pages = list_pages(project)
+    if page not in dict(pages):
+        abort(404)
+    return render_template(
+        "project.html",
+        project=project,
+        sections=SECTIONS,
+        section=None,
+        section_files={key: list_csvs(project, key) for key in SECTIONS},
+        pages=pages,
+        page=page,
+        page_html=render_markdown(project, PROJECTS_DIR / project / f"{page}.md"),
+        filename=None,
+        chart=None,
+        summary=None,
+        table=None,
+    )
 
 
 @app.route("/projects/<project>/run", methods=["GET", "POST"])
@@ -252,7 +313,7 @@ def run_solver(project):
             "project_page",
             project=project,
             section="solver_outputs",
-            filename=f"{scenario}/demand_fulfillment.csv",
+            filename=f"{scenario}/{SCENARIO_SUMMARY}",
         )
     )
 

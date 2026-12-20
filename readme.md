@@ -44,7 +44,7 @@ Column names must match exactly. Dates are `YYYY-MM-DD` or `M/D/YYYY`, and quant
 | `demand_fulfillment.csv` | Demand line: on-time, late and unfilled units, and a status |
 | `planned_shipments.csv` | Shipment: item, lane, ship and arrival dates, and units |
 | `item_location_pegging.csv` | Units pegged from a supply source to a demand line, with the route taken |
-| `capacity_utilization.csv` | Genesis location and day: capacity, units used and utilization |
+| `capacity_utilization.csv` | Genesis location and day: capacity, units used and utilization. Only written when `capacity.csv` is given. |
 | `run_summary.csv` | Overall metric, such as fill rate and units shipped |
 
 ## Running it

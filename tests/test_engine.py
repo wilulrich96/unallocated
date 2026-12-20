@@ -88,9 +88,10 @@ class EngineTests(unittest.TestCase):
                  for r in read(out, "planned_shipments.csv")]
         # dc -> store carries the dc stock and the new production together
         self.assertEqual(ships, [("plant", "dc", "2024-06-15", "2"), ("dc", "store", "2024-06-25", "4")])
-        cap = read(out, "capacity_utilization.csv")
-        self.assertEqual((cap[0]["date"], cap[0]["capacity_qty"], cap[0]["used_qty"]),
-                         ("2024-06-15", "unlimited", "2"))
+        # no capacity.csv, so there's no capacity output (or chart, or summary line)
+        self.assertFalse((out / "capacity_utilization.csv").exists())
+        self.assertFalse((out / "capacity_utilization.png").exists())
+        self.assertNotIn("capacity_utilization", (out / "summary.md").read_text())
 
     def test_lane_priority_beats_lead_time(self):
         folder = self.project(
@@ -154,11 +155,13 @@ A,store,2024-06-30,4
 A,dc,2024-06-30,1
 """)
         first = {p.name: p.read_bytes() for p in run_project(folder, "one").iterdir()}
-        second = {p.name: p.read_bytes() for p in run_project(folder, "two").iterdir()}
+        second = {p.name: p.read_bytes() for p in run_project(folder, "one", overwrite=True).iterdir()}
         self.assertEqual(first, second)
-        self.assertEqual(sorted(first), ["capacity_utilization.csv", "demand_fulfillment.csv",
-                                         "item_location_pegging.csv", "planned_shipments.csv",
-                                         "run_summary.csv"])
+        self.assertEqual(sorted(first), [
+            "demand_fulfillment.csv",
+            "demand_fulfillment.png", "item_location_pegging.csv", "item_location_pegging.png",
+            "planned_shipments.csv", "planned_shipments.png", "run_summary.csv", "run_summary.png",
+            "summary.md"])
 
     def test_bad_inputs_list_every_problem(self):
         folder = self.project(
@@ -229,14 +232,30 @@ class WebTests(unittest.TestCase):
         self.patch.stop()
         shutil.rmtree(self.projects, ignore_errors=True)
 
+    def test_project_markdown_pages(self):
+        (self.projects / "demo" / "transformation_summary.md").write_text("# How we got here\n\n- a\n- b\n")
+        page = self.client.get("/projects/demo/raw/").get_data(as_text=True)
+        self.assertRegex(page, r'href="/projects/demo/pages/transformation_summary"\s*>How we got here</a>')
+        doc = self.client.get("/projects/demo/pages/transformation_summary").get_data(as_text=True)
+        self.assertIn("<h1>How we got here</h1>", doc)
+        self.assertIn("<li>a</li>", doc)
+        self.assertEqual(self.client.get("/projects/demo/pages/missing").status_code, 404)
+
     def test_run_button_flow(self):
         page = self.client.get("/projects/demo/raw/").get_data(as_text=True)
         self.assertIn('href="/projects/demo/run"', page)
 
         first = self.client.post("/projects/demo/run", data={"scenario": "base"})
-        self.assertEqual(first.headers["Location"], "/projects/demo/solver_outputs/base/demand_fulfillment.csv")
+        self.assertEqual(first.headers["Location"], "/projects/demo/solver_outputs/base/summary.md")
         outputs = self.client.get(first.headers["Location"]).get_data(as_text=True)
         self.assertIn('<li class="sidebar-group">base</li>', outputs)
+        self.assertIn("<h1>Scenario summary: base</h1>", outputs)
+        self.assertIn('src="/projects/demo/files/solver_outputs/base/run_summary.png"', outputs)
+        table = self.client.get("/projects/demo/solver_outputs/base/planned_shipments.csv").get_data(as_text=True)
+        self.assertIn('src="/projects/demo/files/solver_outputs/base/planned_shipments.png"', table)
+        chart = self.client.get("/projects/demo/files/solver_outputs/base/planned_shipments.png")
+        self.assertEqual(chart.data[:4], b"\x89PNG")
+        chart.close()
 
         again = self.client.post("/projects/demo/run", data={"scenario": "base"}).get_data(as_text=True)
         self.assertIn("already has results. Overwrite them?", again)

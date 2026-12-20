@@ -7,6 +7,7 @@ name = "allocation-engine"
 version = "0.1.0"
 description = "unAllocated's demand and supply allocation engine"
 requires-python = ">=3.10"
+dependencies = ["matplotlib>=3.8"]
 
 [project.scripts]
 allocation-engine = "allocation_engine.cli:main"
