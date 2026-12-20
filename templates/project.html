@@ -7,29 +7,65 @@
 <a class="project-name" href="{{ url_for('project_page', project=project) }}">{{ project }}</a>
 {% endblock %}
 
+{% block head %}
+<script>
+  // Apply a saved collapsed sidebar before the page draws, so it doesn't flash open
+  if (localStorage.getItem("sidebarCollapsed") === "true") {
+    document.documentElement.classList.add("sidebar-collapsed");
+  }
+</script>
+{% endblock %}
+
 {% block content %}
 <div class="flex-grow-1 d-flex flex-column flex-md-row">
 
-  <nav class="sidebar" aria-label="Project sections">
-    {% for key, label in sections.items() %}
-    <a href="{{ url_for('project_page', project=project, section=key) }}"
-       {% if key == section %}class="active" aria-current="true"{% endif %}>{{ label }}</a>
-    {% endfor %}
-  </nav>
+  <aside class="sidebar">
+    <div class="sidebar-toggle-row">
+      <button type="button" class="sidebar-toggle" id="sidebar-toggle"
+              aria-controls="sidebar-nav" aria-expanded="true" aria-label="Hide sidebar">
+        <span class="sidebar-toggle-label">Menu</span>
+        <svg class="chevron" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
 
-  <main class="project-main">
-    {% if files %}
-    <nav class="file-tabs" aria-label="Files">
-      {% for f in files %}
-      <a href="{{ url_for('project_page', project=project, section=section, filename=f) }}"
-         {% if f == filename %}class="active" aria-current="page"{% endif %}>{{ f }}</a>
+    <nav class="sidebar-nav" id="sidebar-nav" aria-label="Project files">
+      {% for key, label in sections.items() %}
+      <div class="sidebar-section-row{% if key == section %} active{% endif %}">
+        <a class="sidebar-section"
+           href="{{ url_for('project_page', project=project, section=key) }}"
+           {% if key == section and not filename %}aria-current="page"{% endif %}>{{ label }}</a>
+        {% if section_files[key] %}
+        <button type="button" class="section-toggle" data-section="{{ key }}"
+                aria-controls="files-{{ key }}" aria-expanded="true" aria-label="Hide {{ label }} files">
+          <svg class="chevron" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        {% endif %}
+      </div>
+      {% if section_files[key] %}
+      <ul class="sidebar-files" id="files-{{ key }}">
+        {% for f in section_files[key] %}
+        {% set current = key == section and f == filename %}
+        <li><a href="{{ url_for('project_page', project=project, section=key, filename=f) }}"
+               {% if current %}class="active" aria-current="page"{% endif %}>{{ f }}</a></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
       {% endfor %}
     </nav>
-    {% endif %}
+  </aside>
+  {# Runs as soon as the sidebar exists, so saved open/closed states apply before the page draws #}
+  <script src="{{ url_for('static', filename='sidebar.js') }}"></script>
 
+  <main class="project-main">
     <div class="p-4">
       {% if table %}
       <h1 class="h4">{{ filename }}</h1>
+
+      {% if summary %}
+      <section class="summary" aria-label="Summary">
+        {{ summary|safe }}
+      </section>
+      {% endif %}
 
       <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
         <span class="text-grey">Rows {{ "{:,}".format(table.first) }}–{{ "{:,}".format(table.last) }} of {{ "{:,}".format(table.total) }}</span>

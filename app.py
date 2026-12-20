@@ -1,10 +1,18 @@
 import csv
+import re
 from pathlib import Path
+from xml.etree import ElementTree
 
-from flask import Flask, abort, render_template, request
+import markdown
+from flask import Flask, abort, render_template, request, send_from_directory, url_for
+from markdown.extensions import Extension
+from markdown.preprocessors import Preprocessor
+from markdown.treeprocessors import Treeprocessor
 
 PROJECTS_DIR = Path(__file__).parent / "projects"
 ROWS_PER_PAGE = 100
+SUMMARIES_FOLDER = "data_summaries"  # summaries/<csv name>.md, e.g. capacity_plan.md
+IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}
 
 # Sidebar sections: folder name inside each project -> label on the page
 SECTIONS = {
@@ -36,6 +44,100 @@ def read_csv(path):
     return (rows[0], rows[1:]) if rows else ([], [])
 
 
+_LIST_ITEM = re.compile(r"^(\s*)([-*+]|\d+\.)\s")
+
+
+class _GitHubStyleLists(Preprocessor):
+    """Lets summaries use lists the way GitHub does.
+
+    Python-Markdown needs a blank line before a list and 4-space indents for
+    nested items. Summaries often have neither, so add the blank line and
+    double the indent of nested items.
+    """
+
+    def run(self, lines):
+        out = []
+        for line in lines:
+            item = _LIST_ITEM.match(line)
+            if item:
+                indent = item.group(1)
+                if indent:
+                    line = indent * 2 + line[len(indent):]
+                if out and out[-1].strip() and not _LIST_ITEM.match(out[-1]):
+                    out.append("")
+            out.append(line)
+        return out
+
+
+class _TidySummary(Treeprocessor):
+    """Cleans up a rendered summary before it goes on the page.
+
+    - Drops the first heading if it only repeats the file name.
+    - Points images at the project's files, and drops images whose file doesn't exist.
+    - Drops table header rows that are completely empty (`| | |`).
+    """
+
+    def __init__(self, md, project, filename):
+        super().__init__(md)
+        self.project = project
+        self.filename = filename
+
+    def run(self, root):
+        first = root[0] if len(root) else None
+        if first is not None and first.tag == "h1":
+            title = "".join(first.itertext()).strip()
+            if title in (self.filename, Path(self.filename).stem):
+                root.remove(first)
+
+        project_dir = (PROJECTS_DIR / self.project).resolve()
+        summaries_dir = project_dir / SUMMARIES_FOLDER
+        parents = {child: parent for parent in root.iter() for child in parent}
+
+        for img in list(root.iter("img")):
+            target = (summaries_dir / img.get("src", "")).resolve()
+            usable = (
+                target.is_relative_to(project_dir)
+                and target.suffix.lower() in IMAGE_TYPES
+                and target.is_file()
+            )
+            if usable:
+                relative = target.relative_to(project_dir).as_posix()
+                img.set("src", url_for("project_asset", project=self.project, path=relative))
+                img.set("class", "summary-chart")
+            else:
+                parent = parents[img]
+                parent.remove(img)
+                # Remove a paragraph that held nothing but missing images
+                if parent.tag == "p" and len(parent) == 0 and not (parent.text or "").strip():
+                    parents[parent].remove(parent)
+
+        for thead in list(root.iter("thead")):
+            if not "".join(thead.itertext()).strip():
+                parents[thead].remove(thead)
+
+
+class _TidySummaryExtension(Extension):
+    def __init__(self, project, filename):
+        super().__init__()
+        self.project = project
+        self.filename = filename
+
+    def extendMarkdown(self, md):
+        md.preprocessors.register(_GitHubStyleLists(md), "github_style_lists", 25)
+        md.treeprocessors.register(_TidySummary(md, self.project, self.filename), "tidy_summary", 0)
+
+
+def render_summary(project, filename):
+    """HTML for projects/<project>/data_summaries/<file stem>.md, or None if there isn't one."""
+    path = PROJECTS_DIR / project / SUMMARIES_FOLDER / f"{Path(filename).stem}.md"
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8-sig")
+    return markdown.markdown(
+        text, extensions=["tables", _TidySummaryExtension(project, filename)]
+    )
+
+
 @app.route("/")
 def index():
     return render_template("index.html", projects=list_projects())
@@ -48,7 +150,8 @@ def project_page(project, section="raw", filename=None):
     if project not in list_projects() or section not in SECTIONS:
         abort(404)
 
-    files = list_csvs(project, section)
+    section_files = {key: list_csvs(project, key) for key in SECTIONS}
+    files = section_files[section]
     if filename is None and files:
         filename = files[0]
     elif filename is not None and filename not in files:
@@ -75,10 +178,19 @@ def project_page(project, section="raw", filename=None):
         project=project,
         sections=SECTIONS,
         section=section,
-        files=files,
+        section_files=section_files,
         filename=filename,
+        summary=render_summary(project, filename) if filename else None,
         table=table,
     )
+
+
+@app.route("/projects/<project>/files/<path:path>")
+def project_asset(project, path):
+    """Images used by a project's summaries, such as charts/capacity.png."""
+    if project not in list_projects() or Path(path).suffix.lower() not in IMAGE_TYPES:
+        abort(404)
+    return send_from_directory(PROJECTS_DIR / project, path)
 
 
 @app.errorhandler(404)

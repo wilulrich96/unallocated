@@ -50,21 +50,130 @@ a:hover {
 }
 
 .sidebar {
-  flex: 0 0 11rem;
+  flex: 0 0 16rem;
   border-right: 1px solid var(--ink);
 }
 
-.sidebar a {
-  display: block;
-  padding: 0.75rem 1.5rem;
+.sidebar-toggle-row {
+  display: flex;
+  justify-content: flex-end;
   border-bottom: 1px solid var(--grey);
-  text-decoration: none;
 }
 
-.sidebar a.active,
-.file-tabs a.active {
+.sidebar-toggle,
+.section-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-width: 2.75rem; /* 44px: comfortable to tap */
+  min-height: 2.75rem;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+}
+
+.sidebar-toggle {
+  margin: 0.25rem;
+  border: 1px solid var(--ink);
+}
+
+/* Only on devices with a mouse, so the shade doesn't stick after a tap */
+@media (hover: hover) {
+  .sidebar-toggle:hover,
+  .section-toggle:hover {
+    background: #dcdcd8;
+  }
+}
+
+.sidebar-toggle:focus-visible,
+.section-toggle:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.chevron {
+  flex: none;
+  transition: transform 0.15s ease;
+}
+
+/* Desktop: the sidebar folds to the left, so its arrow points left / right */
+.sidebar-toggle .chevron {
+  transform: rotate(90deg);
+}
+
+.sidebar-collapsed .sidebar-toggle .chevron {
+  transform: rotate(-90deg);
+}
+
+.sidebar-toggle-label {
+  display: none;
+}
+
+/* Section arrows point down when open, right when closed */
+.section-toggle[aria-expanded="false"] .chevron {
+  transform: rotate(-90deg);
+}
+
+.sidebar-nav a {
+  display: block;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.sidebar-section-row {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--grey);
+}
+
+.sidebar-section-row.active {
   background: #e9e9e6;
   font-weight: 600;
+}
+
+.sidebar-section {
+  flex: 1 1 auto;
+  padding: 0.75rem 1.5rem;
+}
+
+.section-toggle {
+  align-self: stretch;
+  margin-right: 0.25rem;
+}
+
+.sidebar-files {
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--grey);
+}
+
+.sidebar-files[hidden] {
+  display: none;
+}
+
+.sidebar-files a {
+  padding: 0.3rem 1rem 0.3rem 2.25rem;
+  font-size: 0.925rem;
+}
+
+.sidebar-files a.active {
+  background: #e9e9e6;
+  font-weight: 600;
+}
+
+/* Collapsed: only the toggle button stays */
+.sidebar-collapsed .sidebar {
+  flex-basis: auto;
+}
+
+.sidebar-collapsed .sidebar-nav {
+  display: none;
+}
+
+.sidebar-collapsed .sidebar-toggle-row {
+  border-bottom: 0;
 }
 
 .project-main {
@@ -72,16 +181,35 @@ a:hover {
   min-width: 0; /* lets wide tables scroll instead of stretching the page */
 }
 
-.file-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  border-bottom: 1px solid var(--ink);
+/* Rendered markdown summary */
+.summary {
+  max-width: 60rem;
+  margin-bottom: 1.5rem;
 }
 
-.file-tabs a {
-  padding: 0.5rem 1rem;
-  border-right: 1px solid var(--grey);
-  text-decoration: none;
+.summary table {
+  margin-bottom: 1rem;
+  border-collapse: collapse;
+}
+
+.summary th,
+.summary td {
+  padding: 0.25rem 1rem 0.25rem 0;
+  border-bottom: 1px solid var(--grey);
+  vertical-align: top;
+}
+
+.summary tr td:first-child {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.summary-chart {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1rem 0;
+  border: 1px solid var(--grey);
 }
 
 .table-scroll {
@@ -108,17 +236,36 @@ a:hover {
     border-bottom: 1px solid var(--ink);
   }
 
-  .sidebar a:last-child {
+  .sidebar-nav > :last-child {
     border-bottom: 0;
   }
 
-  .file-tabs {
-    flex-wrap: nowrap;
-    overflow-x: auto;
+  /* Phones: the sidebar sits above the page, so the toggle is a full-width "Menu" bar */
+  .sidebar-toggle {
+    flex: 1 1 auto;
+    justify-content: space-between;
+    margin: 0;
+    padding: 0 1.5rem;
+    border: 0;
+    font-weight: 600;
   }
 
-  .file-tabs a {
-    white-space: nowrap;
+  .sidebar-toggle-label {
+    display: inline;
+  }
+
+  .sidebar-toggle .chevron {
+    transform: rotate(180deg);
+  }
+
+  .sidebar-collapsed .sidebar-toggle .chevron {
+    transform: none;
+  }
+
+  /* Taller rows so files are easy to tap */
+  .sidebar-files a {
+    padding-top: 0.6rem;
+    padding-bottom: 0.6rem;
   }
 }
 
