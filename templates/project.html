@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+
+{% block title %}{{ project }} | unAllocated{% endblock %}
+
+{% block breadcrumb %}
+<span class="breadcrumb-slash">/</span>
+<a class="project-name" href="{{ url_for('project_page', project=project) }}">{{ project }}</a>
+{% endblock %}
+
+{% block content %}
+<div class="flex-grow-1 d-flex flex-column flex-md-row">
+
+  <nav class="sidebar" aria-label="Project sections">
+    {% for key, label in sections.items() %}
+    <a href="{{ url_for('project_page', project=project, section=key) }}"
+       {% if key == section %}class="active" aria-current="true"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  <main class="project-main">
+    {% if files %}
+    <nav class="file-tabs" aria-label="Files">
+      {% for f in files %}
+      <a href="{{ url_for('project_page', project=project, section=section, filename=f) }}"
+         {% if f == filename %}class="active" aria-current="page"{% endif %}>{{ f }}</a>
+      {% endfor %}
+    </nav>
+    {% endif %}
+
+    <div class="p-4">
+      {% if table %}
+      <h1 class="h4">{{ filename }}</h1>
+
+      <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
+        <span class="text-grey">Rows {{ "{:,}".format(table.first) }}–{{ "{:,}".format(table.last) }} of {{ "{:,}".format(table.total) }}</span>
+        {% if table.pages > 1 %}
+        {% macro page_link(label, target, enabled) %}
+        {% if enabled %}
+        <a href="{{ url_for('project_page', project=project, section=section, filename=filename, page=target) }}">{{ label }}</a>
+        {% else %}
+        <span class="text-grey">{{ label }}</span>
+        {% endif %}
+        {% endmacro %}
+        <nav class="d-flex gap-3" aria-label="Table pages">
+          {{ page_link("First", 1, table.page > 1) }}
+          {{ page_link("Previous", table.page - 1, table.page > 1) }}
+          <span>Page {{ table.page }} of {{ table.pages }}</span>
+          {{ page_link("Next", table.page + 1, table.page < table.pages) }}
+          {{ page_link("Last", table.pages, table.page < table.pages) }}
+        </nav>
+        {% endif %}
+      </div>
+
+      <div class="table-scroll" tabindex="0" role="region" aria-label="{{ filename }} data">
+        <table class="table table-sm table-hover mb-0">
+          <thead>
+            <tr>{% for col in table.header %}<th scope="col">{{ col }}</th>{% endfor %}</tr>
+          </thead>
+          <tbody>
+            {% for row in table.rows %}
+            <tr>{% for value in row %}<td>{{ value }}</td>{% endfor %}</tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <h1 class="h4">{{ sections[section] }}</h1>
+      <p class="text-grey">No files yet. CSVs saved in <code>projects/{{ project }}/{{ section }}/</code> will show up here.</p>
+      {% endif %}
+    </div>
+  </main>
+
+</div>
+{% endblock %}

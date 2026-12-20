@@ -33,3 +33,95 @@ a:hover {
   border-top: 1px solid var(--grey);
   color: var(--grey-text);
 }
+
+.text-grey {
+  color: var(--grey-text);
+}
+
+/* Project page */
+.breadcrumb-slash {
+  margin: 0 0.5rem;
+  color: var(--grey-text);
+}
+
+.project-name {
+  font-size: 1.25rem;
+  text-decoration: none;
+}
+
+.sidebar {
+  flex: 0 0 11rem;
+  border-right: 1px solid var(--ink);
+}
+
+.sidebar a {
+  display: block;
+  padding: 0.75rem 1.5rem;
+  border-bottom: 1px solid var(--grey);
+  text-decoration: none;
+}
+
+.sidebar a.active,
+.file-tabs a.active {
+  background: #e9e9e6;
+  font-weight: 600;
+}
+
+.project-main {
+  flex: 1 1 auto;
+  min-width: 0; /* lets wide tables scroll instead of stretching the page */
+}
+
+.file-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--ink);
+}
+
+.file-tabs a {
+  padding: 0.5rem 1rem;
+  border-right: 1px solid var(--grey);
+  text-decoration: none;
+}
+
+.table-scroll {
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid var(--grey);
+}
+
+.table-scroll .table {
+  --bs-table-bg: var(--soft-white);
+  white-space: nowrap;
+}
+
+.table-scroll th {
+  position: sticky;
+  top: 0;
+  box-shadow: inset 0 -1px 0 var(--ink);
+}
+
+@media (max-width: 767.98px) {
+  .sidebar {
+    flex-basis: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--ink);
+  }
+
+  .sidebar a:last-child {
+    border-bottom: 0;
+  }
+
+  .file-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .file-tabs a {
+    white-space: nowrap;
+  }
+}
+
+code {
+  color: inherit;
+}
