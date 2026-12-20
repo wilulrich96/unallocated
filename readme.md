@@ -17,3 +17,39 @@
 		- raw data pages: grouped into orders, inventory, capacity plan and sales forecast
 		- have links to cleansed demand (orders + sales forecast), inventory, capacity plan
 		- have scenarios pages that shows output of each model that's been run
+
+# Solver
+The allocation engine (`src/allocation_engine`) reads `projects/<project>/solver_inputs/` and saves results to `projects/<project>/solver_outputs/<scenario>/`. Full format rules are in [docs/solver_inputs.md](docs/solver_inputs.md).
+
+## Inputs
+Column names must match exactly. Dates are `YYYY-MM-DD` or `M/D/YYYY`, and quantities are whole numbers. If anything is wrong, the run lists every problem and saves nothing.
+
+| file | required | columns | what it holds |
+|---|---|---|---|
+| `settings.csv` | yes | `setting`, `value` | `plan_start_date`: the first day anything can ship or be made |
+| `demand.csv` | yes | `item`, `location`, `need_date`, `demand_qty` | What's needed, where and by when |
+| `item_location.csv` | yes | `item`, `location`, `genesis`, `onhand_qty` | Stock on hand, and whether a location can make the item (`genesis` TRUE/FALSE) |
+| `lanes.csv` | yes | `item`, `from_location`, `to_location`, `lead_time_days`, optional `priority` | Which locations ship to each other. Lower `priority` is tried first. |
+| `capacity.csv` | no | `item`, `location`, `date`, `capacity_qty` | Limits on what a genesis location can make each day. Without it, production is unlimited. |
+
+## How it allocates
+- Demand is filled by need date, then item, location and line number.
+- For each demand line: stock at the location first, then production if it's a genesis location, then upstream lanes in priority order.
+- Units arrive just in time where possible. Late units still ship and are marked late; demand with no supply is marked unfilled.
+- The same inputs always give identical outputs.
+
+## Outputs
+| file | one row per |
+|---|---|
+| `demand_fulfillment.csv` | Demand line: on-time, late and unfilled units, and a status |
+| `planned_shipments.csv` | Shipment: item, lane, ship and arrival dates, and units |
+| `item_location_pegging.csv` | Units pegged from a supply source to a demand line, with the route taken |
+| `capacity_utilization.csv` | Genesis location and day: capacity, units used and utilization |
+| `run_summary.csv` | Overall metric, such as fill rate and units shipped |
+
+## Running it
+- **Browser:** click **Run Solver** on a project page.
+- **Command line:** `.\venv\Scripts\allocation-engine.exe run projects\two_stores_inventory`
+  - `--scenario NAME` saves the results under another name.
+  - `--overwrite` replaces existing results without asking.
+- Both ask before overwriting a scenario that already has results.

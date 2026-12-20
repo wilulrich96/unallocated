@@ -4,7 +4,22 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 import markdown
-from flask import Flask, abort, render_template, request, send_from_directory, url_for
+from allocation_engine import (
+    DEFAULT_SCENARIO,
+    InputError,
+    ScenarioExists,
+    check_scenario_name,
+    run_project,
+)
+from flask import (
+    Flask,
+    abort,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    url_for,
+)
 from markdown.extensions import Extension
 from markdown.preprocessors import Preprocessor
 from markdown.treeprocessors import Treeprocessor
@@ -30,11 +45,18 @@ def list_projects():
 
 
 def list_csvs(project, section):
-    """CSV file names in one section of a project (empty if the folder doesn't exist)."""
-    return sorted(
-        (p.name for p in (PROJECTS_DIR / project / section).glob("*.csv")),
-        key=str.lower,
+    """CSV paths in one section of a project (empty if the folder doesn't exist).
+
+    Files directly in the folder come first, then files one folder down, such as
+    solver_outputs/base/demand_fulfillment.csv, listed as "base/demand_fulfillment.csv".
+    """
+    folder = PROJECTS_DIR / project / section
+    top = sorted((p.name for p in folder.glob("*.csv")), key=str.lower)
+    nested = sorted(
+        (p.relative_to(folder).as_posix() for p in folder.glob("[!.]*/*.csv")),
+        key=lambda path: (path.split("/")[0].lower(), path.lower()),
     )
+    return top + nested
 
 
 def read_csv(path):
@@ -145,7 +167,7 @@ def index():
 
 @app.route("/projects/<project>/")
 @app.route("/projects/<project>/<section>/")
-@app.route("/projects/<project>/<section>/<filename>")
+@app.route("/projects/<project>/<section>/<path:filename>")
 def project_page(project, section="raw", filename=None):
     if project not in list_projects() or section not in SECTIONS:
         abort(404)
@@ -191,6 +213,48 @@ def project_asset(project, path):
     if project not in list_projects() or Path(path).suffix.lower() not in IMAGE_TYPES:
         abort(404)
     return send_from_directory(PROJECTS_DIR / project, path)
+
+
+@app.route("/projects/<project>/run", methods=["GET", "POST"])
+def run_solver(project):
+    """Run the allocation engine, asking before it overwrites a scenario's results."""
+    if project not in list_projects():
+        abort(404)
+    project_dir = PROJECTS_DIR / project
+    page = {
+        "project": project,
+        "scenario": DEFAULT_SCENARIO,
+        "has_inputs": (project_dir / "solver_inputs").is_dir(),
+        "confirm_overwrite": False,
+        "name_problem": None,
+        "input_problems": [],
+    }
+    if request.method == "GET" or not page["has_inputs"]:
+        return render_template("run.html", **page)
+
+    scenario = request.form.get("scenario", "").strip()
+    page["scenario"] = scenario
+    page["name_problem"] = check_scenario_name(scenario)
+    if page["name_problem"]:
+        return render_template("run.html", **page), 400
+
+    try:
+        run_project(project_dir, scenario, overwrite=request.form.get("overwrite") == "yes")
+    except ScenarioExists:
+        page["confirm_overwrite"] = True
+        return render_template("run.html", **page)
+    except InputError as error:
+        page["input_problems"] = error.problems
+        return render_template("run.html", **page), 400
+
+    return redirect(
+        url_for(
+            "project_page",
+            project=project,
+            section="solver_outputs",
+            filename=f"{scenario}/demand_fulfillment.csv",
+        )
+    )
 
 
 @app.errorhandler(404)

@@ -1,0 +1,12 @@
+﻿capacity_id,start,end,capacity_qty,note
+labour_hours,4/14/2024,4/21/2024,40,tracked in weeks
+labour_hours,4/21/2024,4/28/2024,40,
+labour_hours,4/28/2024,5/5/2024,40,
+labour_hours,5/5/2024,5/12/2024,40,
+labour_hours,5/12/2024,5/19/2024,40,
+labour_hours,5/19/2024,5/26/2024,40,
+labour_hours,5/26/2024,6/2/2024,40,
+labour_hours,6/2/2024,6/9/2024,40,
+labour_hours,6/9/2024,6/16/2024,40,
+machine_hours,4/1/2024,5/1/2024,100,tracked in months
+machine_hours,5/1/2024,6/1/2024,100,

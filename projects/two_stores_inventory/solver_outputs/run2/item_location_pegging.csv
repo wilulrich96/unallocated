@@ -1,0 +1,3 @@
+demand_id,item,demand_location,need_date,qty,supply_location,supply_type,supply_date,route,shipment_ids,arrival_date,days_late
+D0002,item_1,store_1,2024-05-30,1,store_1,on hand,2024-05-01,store_1,,2024-05-01,0
+D0003,item_1,store_2,2024-08-29,2,dc_1,on hand,2024-05-01,dc_1 > store_2,S0001,2024-08-29,0

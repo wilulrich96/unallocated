@@ -1,0 +1,4 @@
+item,from_location,to_location,lead_time_days
+item_1,dc_1,store_1,10
+item_1,supplier_1,dc_1,10
+item_1,dc_1,store_2,5

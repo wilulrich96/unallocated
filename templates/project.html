@@ -7,6 +7,10 @@
 <a class="project-name" href="{{ url_for('project_page', project=project) }}">{{ project }}</a>
 {% endblock %}
 
+{% block header_actions %}
+<a class="btn btn-outline-dark" href="{{ url_for('run_solver', project=project) }}">Run Solver</a>
+{% endblock %}
+
 {% block head %}
 <script>
   // Apply a saved collapsed sidebar before the page draws, so it doesn't flash open
@@ -43,10 +47,17 @@
       </div>
       {% if section_files[key] %}
       <ul class="sidebar-files" id="files-{{ key }}">
+        {% set group = namespace(name=None) %}
         {% for f in section_files[key] %}
+        {% set folder, _, name = f.rpartition("/") %}
+        {% if folder and folder != group.name %}
+        {% set group.name = folder %}
+        <li class="sidebar-group">{{ folder }}</li>
+        {% endif %}
         {% set current = key == section and f == filename %}
         <li><a href="{{ url_for('project_page', project=project, section=key, filename=f) }}"
-               {% if current %}class="active" aria-current="page"{% endif %}>{{ f }}</a></li>
+               class="{% if folder %}nested{% endif %}{% if current %} active{% endif %}"
+               {% if current %}aria-current="page"{% endif %}>{{ name }}</a></li>
         {% endfor %}
       </ul>
       {% endif %}

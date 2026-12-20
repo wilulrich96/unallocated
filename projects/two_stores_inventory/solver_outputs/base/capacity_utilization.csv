@@ -1,0 +1,2 @@
+item,location,date,capacity_qty,used_qty,remaining_qty,utilization_pct,usable
+item_1,supplier_1,,unlimited,0,,,yes

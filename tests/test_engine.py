@@ -1,0 +1,247 @@
+"""Tests for the allocation engine. Run with:  python -m unittest discover tests"""
+
+import csv
+import io
+import shutil
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from allocation_engine import InputError, ScenarioExists, run_project
+from allocation_engine import cli
+
+ROOT = Path(__file__).resolve().parents[1]
+TWO_STORES = ROOT / "projects" / "two_stores_inventory" / "solver_inputs"
+
+
+def make_project(files):
+    """A temporary project with solver_inputs/<name> for each {name: text}."""
+    folder = Path(tempfile.mkdtemp())
+    inputs = folder / "solver_inputs"
+    inputs.mkdir()
+    for name, text in files.items():
+        (inputs / name).write_text(text.strip() + "\n", encoding="utf-8")
+    return folder
+
+
+def read(folder, name):
+    with open(folder / name, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+BASE = {
+    "settings.csv": "setting,value\nplan_start_date,2024-05-01",
+    "item_location.csv": """
+item,location,genesis,onhand_qty
+A,plant,TRUE,
+A,dc,FALSE,2
+A,store,FALSE,1
+""",
+    "lanes.csv": """
+item,from_location,to_location,lead_time_days
+A,plant,dc,10
+A,dc,store,5
+""",
+}
+
+
+class EngineTests(unittest.TestCase):
+    def tearDown(self):
+        for folder in getattr(self, "folders", []):
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def project(self, **overrides):
+        files = dict(BASE)
+        files.update({name.replace("_csv", ".csv"): text for name, text in overrides.items()})
+        folder = make_project(files)
+        self.folders = getattr(self, "folders", []) + [folder]
+        return folder
+
+    def test_two_stores_project(self):
+        folder = make_project({p.name: p.read_text(encoding="utf-8") for p in TWO_STORES.glob("*.csv")})
+        self.folders = [folder]
+        out = run_project(folder)
+        self.assertEqual(
+            [(r["demand_id"], r["on_time_qty"], r["status"]) for r in read(out, "demand_fulfillment.csv")],
+            [("D0002", "1", "on time"), ("D0003", "2", "on time")],
+        )
+        self.assertEqual(
+            [(r["from_location"], r["to_location"], r["ship_date"], r["arrival_date"], r["qty"])
+             for r in read(out, "planned_shipments.csv")],
+            [("dc_1", "store_2", "2024-08-24", "2024-08-29", "2")],
+        )
+
+    def test_stock_then_each_level_upstream(self):
+        folder = self.project(demand_csv="item,location,need_date,demand_qty\nA,store,2024-06-30,5")
+        out = run_project(folder)
+        pegs = [(r["supply_location"], r["supply_type"], r["qty"], r["route"])
+                for r in read(out, "item_location_pegging.csv")]
+        self.assertEqual(pegs, [
+            ("store", "on hand", "1", "store"),
+            ("dc", "on hand", "2", "dc > store"),
+            ("plant", "production", "2", "plant > dc > store"),
+        ])
+        ships = [(r["from_location"], r["to_location"], r["ship_date"], r["qty"])
+                 for r in read(out, "planned_shipments.csv")]
+        # dc -> store carries the dc stock and the new production together
+        self.assertEqual(ships, [("plant", "dc", "2024-06-15", "2"), ("dc", "store", "2024-06-25", "4")])
+        cap = read(out, "capacity_utilization.csv")
+        self.assertEqual((cap[0]["date"], cap[0]["capacity_qty"], cap[0]["used_qty"]),
+                         ("2024-06-15", "unlimited", "2"))
+
+    def test_lane_priority_beats_lead_time(self):
+        folder = self.project(
+            item_location_csv="item,location,genesis,onhand_qty\nA,fast,FALSE,5\nA,slow,FALSE,5",
+            lanes_csv="""
+item,from_location,to_location,lead_time_days,priority
+A,fast,store,1,2
+A,slow,store,9,1
+""",
+            demand_csv="item,location,need_date,demand_qty\nA,store,2024-06-30,7",
+        )
+        out = run_project(folder)
+        self.assertEqual([(r["supply_location"], r["qty"]) for r in read(out, "item_location_pegging.csv")],
+                         [("slow", "5"), ("fast", "2")])
+
+    def test_late_and_unfilled(self):
+        folder = self.project(
+            item_location_csv="item,location,genesis,onhand_qty\nA,dc,FALSE,3",
+            lanes_csv="item,from_location,to_location,lead_time_days\nA,dc,store,10",
+            demand_csv="item,location,need_date,demand_qty\nA,store,2024-05-04,5",
+        )
+        row = read(run_project(folder), "demand_fulfillment.csv")[0]
+        self.assertEqual((row["late_qty"], row["unfilled_qty"], row["max_days_late"], row["status"]),
+                         ("3", "2", "7", "partly filled"))
+
+    def test_capacity_limits_production(self):
+        folder = self.project(
+            item_location_csv="item,location,genesis,onhand_qty\nA,plant,TRUE,",
+            lanes_csv="item,from_location,to_location,lead_time_days\nA,plant,store,0",
+            capacity_csv="""
+item,location,date,capacity_qty
+A,plant,2024-04-01,9
+A,plant,2024-05-10,2
+A,plant,2024-05-20,3
+A,plant,2024-06-10,4
+""",
+            demand_csv="item,location,need_date,demand_qty\nA,store,2024-05-25,10",
+        )
+        out = run_project(folder)
+        cap = [(r["date"], r["used_qty"], r["usable"]) for r in read(out, "capacity_utilization.csv")]
+        # latest on-time capacity first, then the earliest late capacity; capacity before the start is unusable
+        self.assertEqual(cap, [("2024-04-01", "0", "no"), ("2024-05-10", "2", "yes"),
+                               ("2024-05-20", "3", "yes"), ("2024-06-10", "4", "yes")])
+        row = read(out, "demand_fulfillment.csv")[0]
+        self.assertEqual((row["on_time_qty"], row["late_qty"], row["unfilled_qty"]), ("5", "4", "1"))
+
+    def test_loops_in_lanes_do_not_hang(self):
+        folder = self.project(
+            item_location_csv="item,location,genesis,onhand_qty\nA,a,FALSE,0\nA,b,FALSE,1",
+            lanes_csv="item,from_location,to_location,lead_time_days\nA,a,b,1\nA,b,a,1\nA,a,store,1\nA,b,store,1",
+            demand_csv="item,location,need_date,demand_qty\nA,store,2024-06-30,3",
+        )
+        row = read(run_project(folder), "demand_fulfillment.csv")[0]
+        self.assertEqual((row["on_time_qty"], row["unfilled_qty"]), ("1", "2"))
+
+    def test_same_inputs_give_identical_files(self):
+        folder = self.project(demand_csv="""
+item,location,need_date,demand_qty
+A,store,7/30/2024,2
+A,store,2024-06-30,4
+A,dc,2024-06-30,1
+""")
+        first = {p.name: p.read_bytes() for p in run_project(folder, "one").iterdir()}
+        second = {p.name: p.read_bytes() for p in run_project(folder, "two").iterdir()}
+        self.assertEqual(first, second)
+        self.assertEqual(sorted(first), ["capacity_utilization.csv", "demand_fulfillment.csv",
+                                         "item_location_pegging.csv", "planned_shipments.csv",
+                                         "run_summary.csv"])
+
+    def test_bad_inputs_list_every_problem(self):
+        folder = self.project(
+            settings_csv="setting,value\nplan_start_date,2024-13-01\ncolour,red",
+            demand_csv="item,location,need_date,demand_qty,notes\nA,store,2024-06-30,1,x",
+            capacity_csv="item,location,date,capacity_qty\nA,dc,2024-06-01,5",
+        )
+        with self.assertRaises(InputError) as caught:
+            run_project(folder)
+        text = "\n".join(caught.exception.problems)
+        self.assertIn("settings.csv line 2: value must be a date", text)
+        self.assertIn("settings.csv line 3: unknown setting 'colour'", text)
+        self.assertIn("demand.csv: unknown column(s): notes", text)
+        self.assertIn("capacity.csv line 2: dc isn't a genesis location for A", text)
+        self.assertFalse((folder / "solver_outputs").exists(), "nothing is written when inputs are bad")
+
+    def test_missing_file(self):
+        folder = self.project()
+        with self.assertRaises(InputError) as caught:
+            run_project(folder)
+        self.assertEqual(caught.exception.problems, ["missing required file: demand.csv"])
+
+    def test_existing_scenario_needs_overwrite(self):
+        folder = self.project(demand_csv="item,location,need_date,demand_qty\nA,store,2024-06-30,1")
+        run_project(folder)
+        (folder / "solver_outputs" / "base" / "old_file.csv").write_text("x\n")
+        with self.assertRaises(ScenarioExists):
+            run_project(folder)
+        out = run_project(folder, overwrite=True)
+        self.assertFalse((out / "old_file.csv").exists(), "overwrite replaces the whole scenario")
+
+    def test_cli_asks_before_overwriting(self):
+        folder = self.project(demand_csv="item,location,need_date,demand_qty\nA,store,2024-06-30,1")
+        self.assertEqual(cli.main(["run", str(folder)]), 0)
+        with mock.patch.object(sys.stdin, "isatty", return_value=True), \
+                mock.patch("builtins.input", side_effect=["n", "bad name!", "second"]), \
+                redirect_stdout(io.StringIO()) as shown:
+            self.assertEqual(cli.main(["run", str(folder)]), 0)
+        self.assertIn("Saved scenario 'second'", shown.getvalue())
+        with mock.patch.object(sys.stdin, "isatty", return_value=False), redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.main(["run", str(folder)]), 2)
+
+
+class WebTests(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(ROOT))
+        import app as web
+
+        self.projects = Path(tempfile.mkdtemp())
+        files = dict(BASE)
+        files["demand.csv"] = "item,location,need_date,demand_qty\nA,store,2024-06-30,1"
+        demo = make_project(files)
+        shutil.move(str(demo), self.projects / "demo")
+        self.patch = mock.patch.object(web, "PROJECTS_DIR", self.projects)
+        self.patch.start()
+        self.client = web.app.test_client()
+
+    def tearDown(self):
+        self.patch.stop()
+        shutil.rmtree(self.projects, ignore_errors=True)
+
+    def test_run_button_flow(self):
+        page = self.client.get("/projects/demo/raw/").get_data(as_text=True)
+        self.assertIn('href="/projects/demo/run"', page)
+
+        first = self.client.post("/projects/demo/run", data={"scenario": "base"})
+        self.assertEqual(first.headers["Location"], "/projects/demo/solver_outputs/base/demand_fulfillment.csv")
+        outputs = self.client.get(first.headers["Location"]).get_data(as_text=True)
+        self.assertIn('<li class="sidebar-group">base</li>', outputs)
+
+        again = self.client.post("/projects/demo/run", data={"scenario": "base"}).get_data(as_text=True)
+        self.assertIn("already has results. Overwrite them?", again)
+        confirmed = self.client.post("/projects/demo/run", data={"scenario": "base", "overwrite": "yes"})
+        self.assertEqual(confirmed.status_code, 302)
+
+        bad = self.client.post("/projects/demo/run", data={"scenario": "no spaces"})
+        self.assertEqual(bad.status_code, 400)
+
+        (self.projects / "demo" / "solver_inputs" / "settings.csv").write_text("setting,value\n")
+        broken = self.client.post("/projects/demo/run", data={"scenario": "other"})
+        self.assertEqual(broken.status_code, 400)
+        self.assertIn("plan_start_date is required", broken.get_data(as_text=True))
+
+
+if __name__ == "__main__":
+    unittest.main()

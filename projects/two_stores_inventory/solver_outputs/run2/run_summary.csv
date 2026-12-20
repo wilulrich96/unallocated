@@ -1,0 +1,11 @@
+metric,value
+plan_start_date,2024-05-01
+demand_lines,2
+demand_units,3
+units_on_time,3
+units_late,0
+units_unfilled,0
+fill_rate_pct,100.0
+on_time_rate_pct,100.0
+planned_shipments,1
+units_shipped,2

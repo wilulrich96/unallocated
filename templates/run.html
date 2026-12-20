@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+
+{% block title %}Run solver | {{ project }} | unAllocated{% endblock %}
+
+{% block breadcrumb %}
+<span class="breadcrumb-slash">/</span>
+<a class="project-name" href="{{ url_for('project_page', project=project) }}">{{ project }}</a>
+<span class="breadcrumb-slash">/</span>
+<span class="project-name">Run Solver</span>
+{% endblock %}
+
+{% block content %}
+<main class="container-fluid flex-grow-1 px-4 px-md-5 py-5">
+  <div class="run-panel">
+    <h1 class="h4">Run Solver</h1>
+
+    {% if not has_inputs %}
+    <p>This project has no solver inputs yet. Add them to
+      <code>projects/{{ project }}/solver_inputs/</code>, then try again.</p>
+
+    {% elif confirm_overwrite %}
+    <p>Scenario <strong>{{ scenario }}</strong> already has results. Overwrite them?</p>
+    <form method="post" class="mb-4">
+      <input type="hidden" name="scenario" value="{{ scenario }}">
+      <input type="hidden" name="overwrite" value="yes">
+      <button type="submit" class="btn btn-dark">Overwrite {{ scenario }}</button>
+    </form>
+    <p class="mb-2">Or save as a new scenario:</p>
+    <form method="post" class="d-flex flex-wrap gap-2 align-items-start">
+      <label class="visually-hidden" for="new-scenario">New scenario name</label>
+      <input class="form-control run-name" id="new-scenario" name="scenario" required
+             placeholder="e.g. more_dc_stock" autocomplete="off">
+      <button type="submit" class="btn btn-outline-dark">Run as new scenario</button>
+    </form>
+
+    {% else %}
+    <p class="text-grey">Allocates every demand line using the files in
+      <code>solver_inputs/</code>, and saves the results in Solver Outputs.</p>
+
+    {% if input_problems %}
+    <div class="run-problems" role="alert">
+      <p class="fw-semibold mb-2">The solver inputs have {{ input_problems|length }} problem(s), so nothing was saved:</p>
+      <ul class="mb-0">
+        {% for problem in input_problems %}<li>{{ problem }}</li>{% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
+    <form method="post" class="d-flex flex-wrap gap-2 align-items-end">
+      <div>
+        <label class="form-label" for="scenario">Scenario name</label>
+        <input class="form-control run-name{% if name_problem %} is-invalid{% endif %}" id="scenario"
+               name="scenario" value="{{ scenario }}" required autocomplete="off"
+               {% if name_problem %}aria-describedby="scenario-problem"{% endif %}>
+      </div>
+      <button type="submit" class="btn btn-dark">Run Solver</button>
+    </form>
+    {% if name_problem %}<p class="text-danger small mt-2" id="scenario-problem">{{ name_problem }}</p>{% endif %}
+    {% endif %}
+
+    <p class="mt-4"><a href="{{ url_for('project_page', project=project) }}">Back to {{ project }}</a></p>
+  </div>
+</main>
+{% endblock %}

@@ -1,0 +1,3 @@
+demand_id,item,location,need_date,demand_qty,on_time_qty,late_qty,unfilled_qty,last_arrival_date,max_days_late,status
+D0002,item_1,store_1,2024-05-30,1,1,0,0,2024-05-01,0,on time
+D0003,item_1,store_2,2024-08-29,2,2,0,0,2024-08-29,0,on time

@@ -1,0 +1,2 @@
+shipment_id,item,from_location,to_location,ship_date,arrival_date,lead_time_days,qty
+S0001,item_1,dc_1,store_2,2024-08-24,2024-08-29,5,2

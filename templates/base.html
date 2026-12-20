@@ -12,9 +12,12 @@
 <body class="d-flex flex-column min-vh-100">
 
   <header class="site-header">
-    <div class="container-fluid px-4 py-3">
-      <a class="site-name" href="{{ url_for('index') }}">unAllocated</a>
-      {% block breadcrumb %}{% endblock %}
+    <div class="container-fluid px-4 py-3 d-flex flex-wrap align-items-center gap-2">
+      <div>
+        <a class="site-name" href="{{ url_for('index') }}">unAllocated</a>
+        {% block breadcrumb %}{% endblock %}
+      </div>
+      <div class="ms-auto">{% block header_actions %}{% endblock %}</div>
     </div>
   </header>
 

@@ -1,0 +1,4 @@
+item,location,genesis,onhand_qty
+item_1,supplier_1,TRUE,
+item_1,store_1,FALSE,1
+item_1,dc_1,FALSE,2

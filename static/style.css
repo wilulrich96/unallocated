@@ -158,6 +158,19 @@ a:hover {
   font-size: 0.925rem;
 }
 
+.sidebar-group {
+  padding: 0.5rem 1rem 0.2rem 2.25rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--grey-text);
+  overflow-wrap: anywhere;
+}
+
+.sidebar-files a.nested {
+  padding-left: 3rem;
+}
+
 .sidebar-files a.active {
   background: #e9e9e6;
   font-weight: 600;
@@ -271,4 +284,21 @@ a:hover {
 
 code {
   color: inherit;
+}
+
+/* Run Solver page */
+.run-panel {
+  max-width: 40rem;
+}
+
+.run-name {
+  width: 16rem;
+  max-width: 100%;
+}
+
+.run-problems {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid var(--ink);
+  background: #f1f1ee;
 }
