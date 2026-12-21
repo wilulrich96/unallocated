@@ -400,3 +400,58 @@ def write_charts(tables, folder):
             draw(tables[name], target, unconstrained)
         else:
             draw(tables[name], target)
+
+
+def inventory_chart_png(rows, item, location):
+    """PNG bytes: one item-location's closing stock each week, with its WOS target if any.
+
+    Drawn on request by the web app, so it uses a Figure directly (no pyplot state,
+    which isn't safe across threads). `rows` are inventory_report.csv rows as dicts.
+    """
+    from io import BytesIO
+
+    from matplotlib.figure import Figure
+    from matplotlib.patches import Rectangle
+
+    rows = [r for r in rows if r["item"] == item and r["location"] == location]
+    height = 3.8
+    fig = Figure(figsize=(WIDTH_IN, height), dpi=DPI)
+    fig.patch.set_facecolor(SURFACE)
+    ax = fig.add_subplot()
+    ax.set_facecolor(SURFACE)
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    fig.text(0.01, 0.97, f"Inventory: {item} at {location}", color=INK, fontsize=12,
+             fontweight="bold", va="top")
+    fig.text(0.01, 0.97 - 0.32 / height, "Closing stock each week over the plan", color=INK_2,
+             fontsize=10, va="top")
+    if not rows:
+        ax.axis("off")
+        ax.text(0.5, 0.5, "No inventory rows", ha="center", va="center", color=INK_2, transform=ax.transAxes)
+    else:
+        days = [date.fromisoformat(r["week_start"]) for r in rows]
+        closing = [_num(r["closing_qty"]) for r in rows]
+        width = _date_bar_width(fig, days)
+        ax.bar(days, closing, width, color=SLOTS[0])
+        names, colors = ["Closing stock"], [SLOTS[0]]
+        targets = [(d, _num(r["wos_target_qty"])) for d, r in zip(days, rows) if r["wos_target_qty"] != ""]
+        if targets:
+            ax.step([d for d, _ in targets], [t for _, t in targets], where="mid", color=SLOTS[1],
+                    linewidth=2 * 72 / DPI, solid_joinstyle="round")
+            names.append("WOS target")
+            colors.append(SLOTS[1])
+        _value_axis(ax)
+        ax.set_ylim(0, max(closing + [t for _, t in targets] + [1]) * 1.15)
+        if not any(closing) and not targets:
+            ax.text(0.5, 0.5, "No stock at the end of any week: everything made or received ships the same week",
+                    ha="center", va="center", color=INK_2, transform=ax.transAxes)
+        ax.xaxis.set_major_formatter(DateFormatter("%b %Y"))
+        ax.xaxis.set_major_locator(AutoDateLocator(maxticks=12))
+        handles = [Rectangle((0, 0), 1, 1, color=c) for c in colors]
+        fig.legend(handles, names, loc="upper left", bbox_to_anchor=(0.005, 0.83), ncol=len(names),
+                   frameon=False, fontsize=9, labelcolor=INK_2, handlelength=1, handleheight=1,
+                   columnspacing=1.4, borderaxespad=0)
+    fig.subplots_adjust(left=0.07, right=0.99, top=0.72, bottom=0.12)
+    out = BytesIO()
+    fig.savefig(out, format="png", dpi=DPI, facecolor=SURFACE, metadata={"Software": None})
+    return out.getvalue()

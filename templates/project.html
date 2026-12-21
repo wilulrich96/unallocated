@@ -94,8 +94,24 @@
       {% elif table %}
       <h1 class="h4">{{ filename }}</h1>
 
+      {% if table.picker %}
+      <form method="get" class="inventory-picker d-flex flex-wrap gap-2 align-items-end mb-3">
+        <div>
+          <label class="form-label" for="inventory-at">Item-location</label>
+          <select class="form-select" id="inventory-at" name="at"
+                  onchange="this.form.submit()">
+            {% for value, label in table.picker.options %}
+            <option value="{{ value }}" {% if value == table.picker.at %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <noscript><button type="submit" class="btn btn-outline-dark">Show</button></noscript>
+      </form>
+      {% endif %}
+
       {% if chart %}
-      <img class="output-chart" src="{{ chart }}" alt="Chart of {{ filename }}">
+      <img class="output-chart" src="{{ chart }}"
+           alt="{% if table.picker %}Inventory chart for {{ table.picker.at.replace('|', ' at ') }}{% else %}Chart of {{ filename }}{% endif %}">
       {% endif %}
 
       {% if summary %}
@@ -109,7 +125,7 @@
         {% if table.pages > 1 %}
         {% macro page_link(label, target, enabled) %}
         {% if enabled %}
-        <a href="{{ url_for('project_page', project=project, section=section, filename=filename, page=target) }}">{{ label }}</a>
+        <a href="{{ url_for('project_page', project=project, section=section, filename=filename, page=target, **table.args) }}">{{ label }}</a>
         {% else %}
         <span class="text-grey">{{ label }}</span>
         {% endif %}

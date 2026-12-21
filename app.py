@@ -11,8 +11,10 @@ from allocation_engine import (
     check_scenario_name,
     run_project,
 )
+from allocation_engine.charts import inventory_chart_png
 from flask import (
     Flask,
+    Response,
     abort,
     redirect,
     render_template,
@@ -31,6 +33,7 @@ IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}
 
 # Sidebar sections: folder name inside each project -> label on the page
 SCENARIO_SUMMARY = "summary.md"
+INVENTORY_REPORT = "inventory_report.csv"
 SECTIONS = {
     "raw": "Raw Data",
     "solver_inputs": "Solver Inputs",
@@ -231,6 +234,12 @@ def project_page(project, section="raw", filename=None):
             chart = url_for("project_asset", project=project,
                             path=f"{section}/{Path(filename).with_suffix('.png').as_posix()}")
         header, rows = read_csv(path)
+        picker = None
+        if section == "solver_outputs" and Path(filename).name == INVENTORY_REPORT:
+            # Pick one item-location: the chart and the table show only that one
+            picker = inventory_picker(header, rows, request.args.get("at", ""))
+            rows = picker["rows"]
+            chart = url_for("inventory_chart", project=project, filename=filename, at=picker["at"])
         pages = max(1, -(-len(rows) // ROWS_PER_PAGE))  # round up
         page = min(max(request.args.get("page", 1, type=int), 1), pages)
         start = (page - 1) * ROWS_PER_PAGE
@@ -242,6 +251,8 @@ def project_page(project, section="raw", filename=None):
             "total": len(rows),
             "page": page,
             "pages": pages,
+            "args": {"at": picker["at"]} if picker else {},
+            "picker": picker,
         }
 
     return render_template(
@@ -258,6 +269,35 @@ def project_page(project, section="raw", filename=None):
         summary=render_summary(project, filename) if table else None,
         table=table,
     )
+
+
+def inventory_picker(header, rows, at):
+    """Item-locations in an inventory report, the one picked ("item|location"), and its rows.
+
+    Falls back to the first item-location when `at` is missing or unknown.
+    """
+    item_col, location_col = header.index("item"), header.index("location")
+    options = sorted({(row[item_col], row[location_col]) for row in rows})
+    chosen = next((o for o in options if f"{o[0]}|{o[1]}" == at), options[0] if options else None)
+    return {
+        "options": [(f"{item}|{location}", f"{item} at {location}") for item, location in options],
+        "at": f"{chosen[0]}|{chosen[1]}" if chosen else "",
+        "rows": [row for row in rows if chosen and (row[item_col], row[location_col]) == chosen],
+    }
+
+
+@app.route("/projects/<project>/inventory-chart/<path:filename>")
+def inventory_chart(project, filename):
+    """PNG of one item-location's stock from a scenario's inventory_report.csv."""
+    if (project not in list_projects() or Path(filename).name != INVENTORY_REPORT
+            or filename not in list_csvs(project, "solver_outputs")):
+        abort(404)
+    path = PROJECTS_DIR / project / "solver_outputs" / filename
+    header, rows = read_csv(path)
+    picker = inventory_picker(header, rows, request.args.get("at", ""))
+    item, _, location = picker["at"].partition("|")
+    records = [dict(zip(header, row)) for row in picker["rows"]]
+    return Response(inventory_chart_png(records, item, location), mimetype="image/png")
 
 
 @app.route("/projects/<project>/files/<path:path>")

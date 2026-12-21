@@ -1,0 +1,21 @@
+metric,value
+plan_start_date,2026-09-07
+demand_lines,3886
+demand_units,85553
+units_on_time,79920
+units_late,816
+units_unfilled,4817
+fill_rate_pct,94.4
+on_time_rate_pct,93.4
+planned_shipments,4726
+units_shipped,161844
+capacity_mode,constrained
+build_late,not allowed
+capacity_over_qty,0
+wos_targets,1210
+wos_lines,464
+wos_units,19371
+wos_units_on_time,13598
+wos_units_late,262
+wos_units_unfilled,5511
+wos_units_released,13158

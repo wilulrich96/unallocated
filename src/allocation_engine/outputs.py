@@ -5,6 +5,7 @@ plan always produces byte-for-byte identical files.
 """
 
 import csv
+from datetime import timedelta
 from decimal import Decimal
 
 from .solver import WOS_ID
@@ -30,6 +31,60 @@ def _qty_text(value):
 
 def _days_late(arrival, need):
     return max(0, (arrival - need).days)
+
+
+INVENTORY_COLUMNS = ["item", "location", "week_start", "opening_qty", "produced_qty", "received_qty",
+                     "shipped_qty", "consumed_qty", "closing_qty", "wos_target_qty"]
+
+
+def _inventory_rows(result):
+    """Projected stock for every item-location in item_location.csv, one row per week.
+
+    Weeks start on the plan start date. Stock goes up with production and arrivals, and
+    down with shipments out and demand met at the location (on its need date, or on
+    arrival if late). Units delivered for a
+    WOS line stay in stock, because they're held, not used.
+    """
+    inputs = result.inputs
+    start = inputs.plan_start_date
+    flows = {}  # (item, location) -> {week index: [produced, received, shipped, consumed]}
+    last_day = start
+
+    def add(item, location, day, column, qty):
+        nonlocal last_day
+        if (item, location) in inputs.item_locations:
+            week = (day - start).days // 7
+            flows.setdefault((item, location), {}).setdefault(week, [0, 0, 0, 0])[column] += qty
+        last_day = max(last_day, day)
+
+    for line_key, d in result.lines:
+        last_day = max(last_day, d.need_date)
+        for piece in result.pieces[line_key]:
+            if piece.supply_type == "production":
+                add(d.item, piece.supply_location, piece.supply_date, 0, piece.qty)
+            for hop in piece.hops:
+                add(d.item, hop.from_location, hop.ship_date, 2, piece.qty)
+                add(d.item, hop.to_location, hop.arrival_date, 1, piece.qty)
+            if d.demand_id != WOS_ID:  # used on its need date, or when it arrives if late
+                add(d.item, d.location, max(piece.ready_date, d.need_date), 3, piece.qty)
+
+    targets = {}  # (item, location, week) -> target qty (the week's last target)
+    for plan in result.wos:
+        t = plan.target
+        targets[(t.item, t.location, (t.date - start).days // 7)] = t.target_qty
+
+    weeks = (last_day - start).days // 7 + 1
+    rows = []
+    for item, location in sorted(inputs.item_locations):
+        stock = inputs.onhand.get((item, location), 0)
+        for week in range(weeks):
+            produced, received, shipped, consumed = flows.get((item, location), {}).get(week, [0, 0, 0, 0])
+            closing = stock + produced + received - shipped - consumed
+            target = targets.get((item, location, week), "")
+            rows.append([item, location, _iso(start + timedelta(weeks=week)), stock, produced, received,
+                         shipped, consumed, closing, target])
+            stock = closing
+    return rows
 
 
 def build_tables(result):
@@ -155,6 +210,7 @@ def build_tables(result):
             capacity_rows,
         ),
         "run_summary.csv": (["metric", "value"], summary_rows),
+        "inventory_report.csv": (INVENTORY_COLUMNS, _inventory_rows(result)),
     }
     if inputs.capacity:
         summary_rows.append(["capacity_over_qty", _qty(over_total)])
@@ -196,6 +252,7 @@ OUTPUT_FILES = {
     "item_location_pegging.csv": "Which supply source each demand line's units came from",
     "capacity_utilization.csv": "Capacity used on each resource and day",
     "wos_targets.csv": "Each WOS target as a quantity, the WOS line planned for it, and stock held",
+    "inventory_report.csv": "Projected stock for each item-location, week by week",
     "run_summary.csv": "The headline numbers in Results",
 }
 

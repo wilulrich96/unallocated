@@ -51,6 +51,7 @@ Column names must match exactly. Dates are `YYYY-MM-DD` or `M/D/YYYY`, and quant
 | `item_location_pegging.csv` | Units pegged from a supply source to a demand line, with the route taken |
 | `capacity_utilization.csv` | Resource and day: capacity, capacity used, over capacity and utilization. Only written when `capacity.csv` is given. |
 | `wos_targets.csv` | WOS target: quantity, WOS line planned, units released and stock held. Only written when `wos.csv` is given. |
+| `inventory_report.csv` | Item-location and week: opening, produced, received, shipped, consumed and closing stock, plus the WOS target. The web page has an item-location picker that charts stock over the plan. |
 | `run_summary.csv` | Overall metric, such as fill rate and units shipped |
 
 ## Running it

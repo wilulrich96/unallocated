@@ -74,6 +74,7 @@ class Inputs:
     capacity: dict = field(default_factory=dict)  # resource -> {date: Decimal capacity}
     resources: dict = field(default_factory=dict)  # (item, location) -> [ResourceUse]
     wos: dict = field(default_factory=dict)  # (item, location) -> {date: weeks of supply}
+    item_locations: set = field(default_factory=set)  # every (item, location) in item_location.csv
 
 
 _ISO = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
@@ -313,4 +314,5 @@ def load_inputs(inputs_dir):
 
     if check.problems:
         raise InputError(check.problems)
-    return Inputs(plan_start_date, demand, onhand, genesis, lanes, capacity, resources, wos)
+    return Inputs(plan_start_date, demand, onhand, genesis, lanes, capacity, resources, wos,
+                  seen_item_locations)

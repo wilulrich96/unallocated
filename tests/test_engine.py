@@ -93,6 +93,20 @@ class EngineTests(unittest.TestCase):
         self.assertFalse((out / "capacity_utilization.png").exists())
         self.assertNotIn("capacity_utilization", (out / "summary.md").read_text())
 
+    def test_inventory_report_tracks_weekly_stock(self):
+        folder = self.project(demand_csv="item,location,need_date,demand_qty\nA,store,2024-06-30,5")
+        rows = read(run_project(folder), "inventory_report.csv")
+        self.assertEqual(len(rows), 27)  # 3 item-locations x 9 weeks from 2024-05-01
+        cols = ("week_start", "opening_qty", "produced_qty", "received_qty", "shipped_qty",
+                "consumed_qty", "closing_qty")
+        pick = lambda loc, week: tuple(r[c] for c in cols for r in [rows_at(loc)[week]])
+        rows_at = lambda loc: [r for r in rows if r["location"] == loc]
+        self.assertEqual(pick("plant", 6), ("2024-06-12", "0", "2", "0", "2", "0", "0"))
+        self.assertEqual(pick("dc", 0), ("2024-05-01", "2", "0", "0", "0", "0", "2"))
+        self.assertEqual(pick("dc", 7), ("2024-06-19", "2", "0", "2", "4", "0", "0"))
+        self.assertEqual(pick("store", 7)[-1], "1")  # store stock waits for the need date
+        self.assertEqual(pick("store", 8), ("2024-06-26", "1", "0", "4", "0", "5", "0"))
+
     def test_lane_priority_beats_lead_time(self):
         folder = self.project(
             item_location_csv="item,location,genesis,onhand_qty\nA,fast,FALSE,5\nA,slow,FALSE,5",
@@ -298,7 +312,7 @@ A,dc,2024-06-30,1
         self.assertEqual(first, second)
         self.assertEqual(sorted(first), [
             "demand_fulfillment.csv",
-            "demand_fulfillment.png", "item_location_pegging.csv", "item_location_pegging.png",
+            "demand_fulfillment.png", "inventory_report.csv", "item_location_pegging.csv", "item_location_pegging.png",
             "planned_shipments.csv", "planned_shipments.png", "run_summary.csv", "run_summary.png",
             "summary.md"])
 
@@ -424,6 +438,15 @@ class WebTests(unittest.TestCase):
         self.assertEqual(ticked.status_code, 302)
         metrics = read(self.projects / "demo" / "solver_outputs" / "ticked", "run_summary.csv")
         self.assertIn({"metric": "build_late", "value": "allowed"}, metrics)
+
+        inventory = self.client.get("/projects/demo/solver_outputs/base/inventory_report.csv?at=A|dc")
+        html = inventory.get_data(as_text=True)
+        self.assertIn('<option value="A|dc" selected>A at dc</option>', html)
+        self.assertIn('src="/projects/demo/inventory-chart/base/inventory_report.csv?at=A%7Cdc"', html)
+        self.assertNotIn("<td>store</td>", html)  # the table only shows the chosen item-location
+        chart = self.client.get("/projects/demo/inventory-chart/base/inventory_report.csv?at=A|dc")
+        self.assertEqual((chart.mimetype, chart.data[:4]), ("image/png", b"\x89PNG"))
+        self.assertEqual(self.client.get("/projects/demo/inventory-chart/base/run_summary.csv").status_code, 404)
 
         bad = self.client.post("/projects/demo/run", data={"scenario": "no spaces"})
         self.assertEqual(bad.status_code, 400)

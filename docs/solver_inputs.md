@@ -165,6 +165,7 @@ The same inputs always give byte-for-byte identical outputs.
 | `item_location_pegging.csv` | Units pegged from a supply source to a demand line, with the resource used, the route and shipment IDs |
 | `capacity_utilization.csv` | Resource and day: capacity, capacity used, remaining, over capacity (unconstrained runs) and utilization. Only written when `capacity.csv` is given. |
 | `wos_targets.csv` | Each WOS target: its quantity, the WOS line planned, units released, and stock held (`held_qty` only counts units that have arrived). Only written when `wos.csv` is given. |
+| `inventory_report.csv` | Item-location and week (weeks start on the plan start date): opening stock, produced, received, shipped, consumed by demand there, closing stock, and the week's WOS target if there is one. Covers every row of `item_location.csv`. WOS units stay in stock, because they're held, not used. On the web page, pick an item-location to chart its stock. |
 | `run_summary.csv` | Overall metric, such as fill rate and units shipped |
 
 ## Running it

@@ -46,4 +46,5 @@ A line is late if any of its units arrive late, so these units don't match the r
 | `demand_fulfillment.csv` | On-time, late and unfilled units for each demand line |
 | `planned_shipments.csv` | Every shipment: lane, ship and arrival dates, units |
 | `item_location_pegging.csv` | Which supply source each demand line's units came from |
+| `inventory_report.csv` | Projected stock for each item-location, week by week |
 | `run_summary.csv` | The headline numbers in Results |
