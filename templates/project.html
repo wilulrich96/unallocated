@@ -52,18 +52,30 @@
         {% endif %}
       </div>
       {% if section_files[key] %}
-      <ul class="sidebar-files" id="files-{{ key }}">
-        {% set group = namespace(name=None) %}
-        {% for f in section_files[key] %}
-        {% set folder, _, name = f.rpartition("/") %}
-        {% if folder and folder != group.name %}
-        {% set group.name = folder %}
-        <li class="sidebar-group">{{ folder }}</li>
-        {% endif %}
+      {% macro file_link(f, nested) %}
+        {% set name = f.rpartition("/")[2] %}
         {% set current = key == section and f == filename %}
         <li><a href="{{ url_for('project_page', project=project, section=key, filename=f) }}"
-               class="{% if folder %}nested{% endif %}{% if current %} active{% endif %}"
+               class="{% if nested %}nested{% endif %}{% if current %} active{% endif %}"
                {% if current %}aria-current="page"{% endif %}>{{ "Summary" if name == "summary.md" else name }}</a></li>
+      {% endmacro %}
+      {% set top, groups = section_files[key]|file_groups %}
+      <ul class="sidebar-files" id="files-{{ key }}">
+        {% for f in top %}{{ file_link(f, False) }}{% endfor %}
+        {% for folder, files in groups %}
+        {% set group_id = "files-" ~ key ~ "-" ~ loop.index %}
+        {# A group holding the open page always starts open, so the page stays in view #}
+        <li class="sidebar-group">
+          <button type="button" class="group-toggle" data-group="{{ project }}/{{ key }}/{{ folder }}"
+                  {% if key == section and filename in files %}data-current="true"{% endif %}
+                  aria-controls="{{ group_id }}" aria-expanded="true" aria-label="Hide {{ folder }} files">
+            <span class="group-name">{{ folder }}</span>
+            <svg class="chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <ul class="sidebar-group-files" id="{{ group_id }}">
+            {% for f in files %}{{ file_link(f, True) }}{% endfor %}
+          </ul>
+        </li>
         {% endfor %}
       </ul>
       {% endif %}

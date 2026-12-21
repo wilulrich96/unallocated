@@ -19,9 +19,13 @@
       <code>projects/{{ project }}/solver_inputs/</code>, then try again.</p>
 
     {% elif confirm_overwrite %}
-    <p>Scenario <strong>{{ scenario }}</strong> already has results. Overwrite them?</p>
+    <p>Scenario <strong>{{ scenario }}</strong> already has results. Overwrite them?
+      {% if unconstrained %}<br><span class="text-grey">This will be an unconstrained run.</span>
+      {% elif not allow_late %}<br><span class="text-grey">Building late won't be allowed.</span>{% endif %}</p>
     <form method="post" class="mb-4">
       <input type="hidden" name="scenario" value="{{ scenario }}">
+      {% if unconstrained %}<input type="hidden" name="unconstrained" value="yes">{% endif %}
+      <input type="hidden" name="build_late" value="{{ 'yes' if allow_late else 'no' }}">
       <input type="hidden" name="overwrite" value="yes">
       <button type="submit" class="btn btn-dark">Overwrite {{ scenario }}</button>
     </form>
@@ -30,6 +34,8 @@
       <label class="visually-hidden" for="new-scenario">New scenario name</label>
       <input class="form-control run-name" id="new-scenario" name="scenario" required
              placeholder="e.g. more_dc_stock" autocomplete="off">
+      {% if unconstrained %}<input type="hidden" name="unconstrained" value="yes">{% endif %}
+      <input type="hidden" name="build_late" value="{{ 'yes' if allow_late else 'no' }}">
       <button type="submit" class="btn btn-outline-dark">Run as new scenario</button>
     </form>
 
@@ -46,15 +52,45 @@
     </div>
     {% endif %}
 
-    <form method="post" class="d-flex flex-wrap gap-2 align-items-end">
-      <div>
-        <label class="form-label" for="scenario">Scenario name</label>
-        <input class="form-control run-name{% if name_problem %} is-invalid{% endif %}" id="scenario"
-               name="scenario" value="{{ scenario }}" required autocomplete="off"
-               {% if name_problem %}aria-describedby="scenario-problem"{% endif %}>
+    <form method="post">
+      <div class="d-flex flex-wrap gap-2 align-items-end">
+        <div>
+          <label class="form-label" for="scenario">Scenario name</label>
+          <input class="form-control run-name{% if name_problem %} is-invalid{% endif %}" id="scenario"
+                 name="scenario" value="{{ scenario }}" required autocomplete="off"
+                 {% if name_problem %}aria-describedby="scenario-problem"{% endif %}>
+        </div>
+        <button type="submit" class="btn btn-dark">Run Solver</button>
       </div>
-      <button type="submit" class="btn btn-dark">Run Solver</button>
+      <div class="form-check run-option mt-3">
+        <input class="form-check-input" type="checkbox" id="unconstrained" name="unconstrained" value="yes"
+               aria-describedby="unconstrained-help" {% if unconstrained %}checked{% endif %}>
+        <label class="form-check-label" for="unconstrained">Unconstrained</label>
+        <p class="text-grey small mb-0" id="unconstrained-help">Capacity is still used and reported,
+          but never holds production back. Shows how much capacity the plan really needs.
+          Tip: give it its own scenario name, such as <code>unconstrained</code>.</p>
+      </div>
+      <div class="form-check run-option mt-3">
+        <input type="hidden" name="build_late" value="no">
+        <input class="form-check-input" type="checkbox" id="build-late" name="build_late" value="yes"
+               aria-describedby="build-late-help" {% if allow_late %}checked{% endif %}
+               {% if unconstrained %}disabled{% endif %}>
+        <label class="form-check-label" for="build-late">Allow building late</label>
+        <p class="text-grey small mb-0" id="build-late-help">On: when there isn't enough capacity
+          in time, build after the need date and mark the demand late. Off: only build on time,
+          so demand that can't be met shows as unfilled. Constrained runs only.</p>
+      </div>
     </form>
+    <script>
+      // Building late only applies to constrained runs
+      (function () {
+        var free = document.getElementById("unconstrained");
+        var late = document.getElementById("build-late");
+        function sync() { late.disabled = free.checked; }
+        free.addEventListener("change", sync);
+        sync();
+      })();
+    </script>
     {% if name_problem %}<p class="text-danger small mt-2" id="scenario-problem">{{ name_problem }}</p>{% endif %}
     {% endif %}
 

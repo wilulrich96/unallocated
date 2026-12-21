@@ -9,3 +9,5 @@ fill_rate_pct,100.0
 on_time_rate_pct,100.0
 planned_shipments,1
 units_shipped,2
+capacity_mode,constrained
+build_late,allowed

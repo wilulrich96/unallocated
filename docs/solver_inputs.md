@@ -88,6 +88,32 @@ An item can have several resources. A genesis item-location with no rows here ca
 any amount. Several items can share one resource: whichever demand line is planned first
 uses the capacity first.
 
+### wos.csv
+
+Weeks-of-supply targets: how many weeks of outbound demand to hold as stock at a location.
+
+| column | meaning |
+|---|---|
+| item | Item ID |
+| location | A location listed for the item in `item_location.csv` |
+| date | The date the target applies, such as the Monday of a week |
+| wos | Whole weeks of supply to hold, 0 or more |
+
+The solver plans these in two passes:
+
+1. It plans demand only, then turns each target into a quantity: the units that leave
+   the location (shipped out, or delivered to demand there) in the `wos` weeks starting
+   on the target date.
+2. It plans again with those quantities as WOS lines (`demand_id` **WOS**), like demand:
+   by date, after real demand due the same day, using stock, capacity and lanes. Each WOS
+   line is the rise in the target since the last one. When a target falls, the stock
+   held above it is released at the location (on the day it arrives, if it's late), and
+   later demand can use it as `WOS stock`.
+
+The results in `run_summary.csv` count real demand only, with separate `wos_*` metrics.
+WOS lines can take capacity that later demand needed, so expect real demand's on-time
+rate to fall.
+
 ## How demand is allocated
 
 Demand lines are filled in order of need date, then item, location and line number.
@@ -108,6 +134,26 @@ on time (latest day first). Only then does it use late days (earliest first), ag
 priority order. Ties in priority go to the resource name. Only whole units are made, so
 a day with 1.5 capacity left and a usage of 1 makes 1 unit.
 
+### Building late
+
+By default, when there isn't enough capacity by the need date, a constrained run builds
+after it and marks the demand late. Untick **Allow building late** on the Run Solver page,
+or pass `--no-build-late`, to use only capacity on or before each need date. Demand that
+can't be built in time is then unfilled, which shows the real shortages. Past-due demand
+can't be built on time at all, so it's unfilled unless stock covers it. Unlimited
+production (no `item_resource.csv` row) isn't affected, and unconstrained runs ignore this
+option. `run_summary.csv` records it as `build_late`.
+
+### Unconstrained runs
+
+Tick **Unconstrained** on the Run Solver page, or pass `--unconstrained` on the command
+line, to see what the plan needs when capacity doesn't hold anything back. Production on
+a resource is then made just in time, like unlimited production, and the capacity it uses
+is booked to the item's top-priority resource, on the latest capacity date on or before
+the production day. Used capacity can go over what's available: `over_qty` in
+`capacity_utilization.csv` shows by how much. The run summary marks the run as
+unconstrained, and `run_summary.csv` has `capacity_mode` and `capacity_over_qty`.
+
 The same inputs always give byte-for-byte identical outputs.
 
 ## Outputs
@@ -117,7 +163,8 @@ The same inputs always give byte-for-byte identical outputs.
 | `demand_fulfillment.csv` | Demand line: on-time, late and unfilled units, and a status |
 | `planned_shipments.csv` | Shipment: item, lane, ship and arrival dates, and units. Demand lines sharing a lane and dates are combined. |
 | `item_location_pegging.csv` | Units pegged from a supply source to a demand line, with the resource used, the route and shipment IDs |
-| `capacity_utilization.csv` | Resource and day: capacity, capacity used, remaining and utilization. Only written when `capacity.csv` is given. |
+| `capacity_utilization.csv` | Resource and day: capacity, capacity used, remaining, over capacity (unconstrained runs) and utilization. Only written when `capacity.csv` is given. |
+| `wos_targets.csv` | Each WOS target: its quantity, the WOS line planned, units released, and stock held (`held_qty` only counts units that have arrived). Only written when `wos.csv` is given. |
 | `run_summary.csv` | Overall metric, such as fill rate and units shipped |
 
 ## Running it

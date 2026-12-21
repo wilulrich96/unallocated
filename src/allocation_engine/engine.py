@@ -32,10 +32,13 @@ def scenario_exists(project_dir, scenario):
     return scenario_folder(project_dir, scenario).is_dir()
 
 
-def run_project(project_dir, scenario=DEFAULT_SCENARIO, overwrite=False):
+def run_project(project_dir, scenario=DEFAULT_SCENARIO, overwrite=False, unconstrained=False,
+                allow_late=True):
     """Solve projects/<name>/solver_inputs and write projects/<name>/solver_outputs/<scenario>/.
 
-    Writes each output CSV, a PNG chart beside it, and summary.md.
+    Writes each output CSV, a PNG chart beside it, and summary.md. With unconstrained=True,
+    capacity is recorded but doesn't limit production. With allow_late=False, a constrained
+    run never builds after a demand's need date (ignored when unconstrained).
 
     Raises InputError if the inputs are wrong, ScenarioExists if the scenario has results
     and overwrite is False, and ValueError for a bad scenario name. Returns the output
@@ -50,7 +53,7 @@ def run_project(project_dir, scenario=DEFAULT_SCENARIO, overwrite=False):
         raise ScenarioExists(scenario)
 
     inputs = load_inputs(project_dir / "solver_inputs")
-    tables = build_tables(solve(inputs))
+    tables = build_tables(solve(inputs, unconstrained, allow_late))
 
     # Write to a temporary folder first, then swap it in
     target.parent.mkdir(parents=True, exist_ok=True)

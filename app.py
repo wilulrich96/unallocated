@@ -171,6 +171,22 @@ def render_summary(project, filename):
     return render_markdown(project, path, filename)
 
 
+@app.template_filter("file_groups")
+def file_groups(paths):
+    """Split a section's files into top-level files and folders, for the sidebar.
+
+    Returns (top-level paths, [(folder, [paths in it])]), keeping list_csvs' order.
+    """
+    top, folders = [], {}
+    for path in paths:
+        folder, _, _ = path.rpartition("/")
+        if folder:
+            folders.setdefault(folder, []).append(path)
+        else:
+            top.append(path)
+    return top, list(folders.items())
+
+
 def list_pages(project):
     """Markdown files in the project folder, such as transformation_summary.md.
 
@@ -289,18 +305,24 @@ def run_solver(project):
         "confirm_overwrite": False,
         "name_problem": None,
         "input_problems": [],
+        "unconstrained": False,
+        "allow_late": True,
     }
     if request.method == "GET" or not page["has_inputs"]:
         return render_template("run.html", **page)
 
     scenario = request.form.get("scenario", "").strip()
     page["scenario"] = scenario
+    page["unconstrained"] = request.form.get("unconstrained") == "yes"
+    # A hidden "no" comes before the checkbox, so the last value is the checkbox's when ticked
+    page["allow_late"] = (request.form.getlist("build_late") or ["yes"])[-1] == "yes"
     page["name_problem"] = check_scenario_name(scenario)
     if page["name_problem"]:
         return render_template("run.html", **page), 400
 
     try:
-        run_project(project_dir, scenario, overwrite=request.form.get("overwrite") == "yes")
+        run_project(project_dir, scenario, overwrite=request.form.get("overwrite") == "yes",
+                    unconstrained=page["unconstrained"], allow_late=page["allow_late"])
     except ScenarioExists:
         page["confirm_overwrite"] = True
         return render_template("run.html", **page)

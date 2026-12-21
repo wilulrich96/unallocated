@@ -21,6 +21,7 @@ COLUMNS = {
     "capacity.csv": (("resource", "date", "capacity_qty"), ()),
     "item_resource.csv": (("item", "location", "resource"), ("usage_qty", "priority")),
     "settings.csv": (("setting", "value"), ()),
+    "wos.csv": (("item", "location", "date", "wos"), ()),
 }
 
 SETTINGS = ("plan_start_date",)
@@ -72,6 +73,7 @@ class Inputs:
     lanes: list
     capacity: dict = field(default_factory=dict)  # resource -> {date: Decimal capacity}
     resources: dict = field(default_factory=dict)  # (item, location) -> [ResourceUse]
+    wos: dict = field(default_factory=dict)  # (item, location) -> {date: weeks of supply}
 
 
 _ISO = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
@@ -220,6 +222,8 @@ def load_inputs(inputs_dir):
         if flag == "true":
             genesis.add(key)
 
+    seen_item_locations = set(seen)
+
     # lanes.csv (optional: without it, each location only uses its own stock and production)
     lanes, seen = [], {}
     lanes_path = inputs_dir / "lanes.csv"
@@ -291,6 +295,22 @@ def load_inputs(inputs_dir):
         for key in resources:
             resources[key].sort(key=lambda use: (use.priority, use.resource, use.line))
 
+    # wos.csv (optional): weeks-of-supply targets
+    wos = {}
+    wos_path = inputs_dir / "wos.csv"
+    if wos_path.is_file():
+        for line_no, row in _read(wos_path, check):
+            where = f"wos.csv line {line_no}"
+            key = (check.text(where, row, "item"), check.text(where, row, "location"))
+            day = check.a_date(where, row, "date")
+            weeks = check.whole_number(where, row, "wos", 0)
+            if key[0] and key[1] and key not in seen_item_locations:
+                check.add(where, f"{key[0]} at {key[1]} isn't listed in item_location.csv")
+            elif day in wos.get(key, {}):
+                check.add(where, f"a target for {key[0]} at {key[1]} on {day} is already listed")
+            elif day and weeks is not None:
+                wos.setdefault(key, {})[day] = weeks
+
     if check.problems:
         raise InputError(check.problems)
-    return Inputs(plan_start_date, demand, onhand, genesis, lanes, capacity, resources)
+    return Inputs(plan_start_date, demand, onhand, genesis, lanes, capacity, resources, wos)

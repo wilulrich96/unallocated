@@ -42,6 +42,11 @@ def main(argv=None):
                      help=f"name for this run's results (default: {DEFAULT_SCENARIO})")
     run.add_argument("--overwrite", action="store_true",
                      help="replace the scenario's results without asking")
+    run.add_argument("--unconstrained", action="store_true",
+                     help="record capacity use but don't let capacity limit production")
+    run.add_argument("--no-build-late", dest="allow_late", action="store_false",
+                     help="constrained runs only: never build after the need date, so demand "
+                          "capacity can't meet in time is unfilled")
     args = parser.parse_args(argv)
 
     project_dir = Path(args.project)
@@ -67,7 +72,10 @@ def main(argv=None):
             return 2
 
     try:
-        folder = run_project(project_dir, scenario, overwrite=overwrite)
+        if args.unconstrained and not args.allow_late:
+            print("Note: --no-build-late is ignored in an unconstrained run.", file=sys.stderr)
+        folder = run_project(project_dir, scenario, overwrite=overwrite,
+                             unconstrained=args.unconstrained, allow_late=args.allow_late)
     except InputError as error:
         print(f"The solver inputs have {len(error.problems)} problem(s):", file=sys.stderr)
         for line in error.problems:

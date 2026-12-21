@@ -182,6 +182,86 @@ A,plant,late_line,,1
         row = read(out, "demand_fulfillment.csv")[0]
         self.assertEqual((row["on_time_qty"], row["late_qty"]), ("23", "7"))
 
+    def test_unconstrained_records_capacity_without_limiting(self):
+        folder = self.project(
+            item_location_csv="item,location,genesis,onhand_qty\nA,plant,TRUE,\nB,plant,TRUE,",
+            lanes_csv="item,from_location,to_location,lead_time_days\nA,plant,store,0\nB,plant,store,0",
+            capacity_csv="resource,date,capacity_qty\nline1,2024-06-01,10\nline1,2024-06-08,10",
+            item_resource_csv="item,location,resource,usage_qty\nA,plant,line1,\nB,plant,line1,2",
+            demand_csv="item,location,need_date,demand_qty\nB,store,2024-06-05,4\nA,store,2024-06-10,15",
+        )
+        out = run_project(folder, "free", unconstrained=True)
+        filled = {r["item"]: (r["on_time_qty"], r["unfilled_qty"]) for r in read(out, "demand_fulfillment.csv")}
+        self.assertEqual(filled, {"B": ("4", "0"), "A": ("15", "0")})
+        cap = [(r["date"], r["used_qty"], r["remaining_qty"], r["over_qty"])
+               for r in read(out, "capacity_utilization.csv")]
+        # B (4 x 2 = 8) on 06-05 books to the 06-01 bucket; A's 15 on 06-10 to the 06-08 bucket
+        self.assertEqual(cap, [("2024-06-01", "8", "2", "0"), ("2024-06-08", "15", "-5", "5")])
+        metrics = {r["metric"]: r["value"] for r in read(out, "run_summary.csv")}
+        self.assertEqual((metrics["capacity_mode"], metrics["capacity_over_qty"]), ("unconstrained", "5"))
+        summary = (out / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("**Unconstrained run.**", summary)
+        self.assertIn("| line1 | 20 | 23 | 115.0% | 15 on 2024-06-08 | 5 | 1 |", summary)
+
+        constrained = run_project(folder, "limited")
+        metrics = {r["metric"]: r["value"] for r in read(constrained, "run_summary.csv")}
+        self.assertEqual((metrics["capacity_mode"], metrics["capacity_over_qty"]), ("constrained", "0"))
+        self.assertNotIn("Unconstrained run", (constrained / "summary.md").read_text(encoding="utf-8"))
+
+    def test_no_late_builds_leaves_demand_unfilled(self):
+        folder = self.project(
+            item_location_csv="item,location,genesis,onhand_qty\nA,plant,TRUE,",
+            lanes_csv="item,from_location,to_location,lead_time_days\nA,plant,store,0",
+            capacity_csv="resource,date,capacity_qty\nline1,2024-06-01,3\nline1,2024-06-20,10",
+            item_resource_csv="item,location,resource\nA,plant,line1",
+            demand_csv="item,location,need_date,demand_qty\nA,store,2024-06-10,5",
+        )
+        late = read(run_project(folder, "late"), "demand_fulfillment.csv")[0]
+        self.assertEqual((late["on_time_qty"], late["late_qty"], late["unfilled_qty"]), ("3", "2", "0"))
+        out = run_project(folder, "strict", allow_late=False)
+        row = read(out, "demand_fulfillment.csv")[0]
+        self.assertEqual((row["on_time_qty"], row["late_qty"], row["unfilled_qty"]), ("3", "0", "2"))
+        metrics = {r["metric"]: r["value"] for r in read(out, "run_summary.csv")}
+        self.assertEqual(metrics["build_late"], "not allowed")
+        self.assertIn("**Building late not allowed.**", (out / "summary.md").read_text(encoding="utf-8"))
+        # unconstrained runs ignore it
+        free = run_project(folder, "free", unconstrained=True, allow_late=False)
+        metrics = {r["metric"]: r["value"] for r in read(free, "run_summary.csv")}
+        self.assertEqual((metrics["build_late"], metrics["units_unfilled"]), ("n/a", "0"))
+
+    def test_wos_targets_planned_like_demand(self):
+        folder = self.project(
+            item_location_csv="item,location,genesis,onhand_qty\nA,plant,TRUE,\nA,dc,FALSE,",
+            lanes_csv="item,from_location,to_location,lead_time_days\nA,plant,dc,0\nA,dc,store,0",
+            demand_csv="""
+item,location,need_date,demand_qty
+A,store,2024-06-03,10
+A,store,2024-06-10,10
+A,store,2024-06-17,10
+A,store,2024-06-20,5
+""",
+            wos_csv="item,location,date,wos\nA,dc,2024-06-03,1\nA,dc,2024-06-10,2\nA,dc,2024-06-17,0",
+        )
+        out = run_project(folder)
+        targets = [(r["date"], r["target_qty"], r["wos_demand_qty"], r["released_qty"], r["held_qty"])
+                   for r in read(out, "wos_targets.csv")]
+        # quantities come from the demand-only plan: the units leaving dc in the target's weeks
+        self.assertEqual(targets, [("2024-06-03", "10", "10", "0", "10"),
+                                   ("2024-06-10", "25", "15", "0", "25"),
+                                   ("2024-06-17", "0", "0", "25", "0")])
+        wos = [(r["need_date"], r["demand_qty"], r["status"])
+               for r in read(out, "demand_fulfillment.csv") if r["demand_id"] == "WOS"]
+        self.assertEqual(wos, [("2024-06-03", "10", "on time"), ("2024-06-10", "15", "on time")])
+        last = [r for r in read(out, "item_location_pegging.csv") if r["need_date"] == "2024-06-20"]
+        self.assertEqual([(r["supply_location"], r["supply_type"]) for r in last], [("dc", "WOS stock")])
+        metrics = {r["metric"]: r["value"] for r in read(out, "run_summary.csv")}
+        self.assertEqual((metrics["demand_units"], metrics["wos_units"], metrics["wos_units_released"]),
+                         ("35", "25", "25"))
+        self.assertTrue((out / "wos_targets.png").exists())
+        summary = (out / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("## Weeks of supply", summary)
+        self.assertIn("| on time | 4 | 35 |", summary)  # real demand only
+
     def test_capacity_needs_its_mapping(self):
         folder = self.project(demand_csv="item,location,need_date,demand_qty\nA,store,2024-06-30,1",
                               capacity_csv="resource,date,capacity_qty\nline1,2024-06-01,5")
@@ -228,6 +308,7 @@ A,dc,2024-06-30,1
             demand_csv="item,location,need_date,demand_qty,notes\nA,store,2024-06-30,1,x",
             capacity_csv="resource,date,capacity_qty\nline1,2024-06-01,5",
             item_resource_csv="item,location,resource\nA,dc,line1",
+            wos_csv="item,location,date,wos\nA,nowhere,2024-06-03,2",
         )
         with self.assertRaises(InputError) as caught:
             run_project(folder)
@@ -236,6 +317,7 @@ A,dc,2024-06-30,1
         self.assertIn("settings.csv line 3: unknown setting 'colour'", text)
         self.assertIn("demand.csv: unknown column(s): notes", text)
         self.assertIn("item_resource.csv line 2: dc isn't a genesis location for A", text)
+        self.assertIn("wos.csv line 2: A at nowhere isn't listed in item_location.csv", text)
         self.assertFalse((folder / "solver_outputs").exists(), "nothing is written when inputs are bad")
 
     def test_missing_file(self):
@@ -308,7 +390,10 @@ class WebTests(unittest.TestCase):
         first = self.client.post("/projects/demo/run", data={"scenario": "base"})
         self.assertEqual(first.headers["Location"], "/projects/demo/solver_outputs/base/summary.md")
         outputs = self.client.get(first.headers["Location"]).get_data(as_text=True)
-        self.assertIn('<li class="sidebar-group">base</li>', outputs)
+        self.assertIn('data-group="demo/solver_outputs/base"', outputs)
+        self.assertIn('<span class="group-name">base</span>', outputs)
+        self.assertRegex(outputs, r'data-group="demo/solver_outputs/base"\s+data-current="true"')
+        self.assertIn('href="/projects/demo/solver_outputs/base/planned_shipments.csv"', outputs)
         self.assertIn("<h1>Scenario summary: base</h1>", outputs)
         self.assertIn('src="/projects/demo/files/solver_outputs/base/run_summary.png"', outputs)
         table = self.client.get("/projects/demo/solver_outputs/base/planned_shipments.csv").get_data(as_text=True)
@@ -321,6 +406,24 @@ class WebTests(unittest.TestCase):
         self.assertIn("already has results. Overwrite them?", again)
         confirmed = self.client.post("/projects/demo/run", data={"scenario": "base", "overwrite": "yes"})
         self.assertEqual(confirmed.status_code, 302)
+
+        page = self.client.get("/projects/demo/run").get_data(as_text=True)
+        self.assertIn('name="unconstrained" value="yes"', page)
+        free = self.client.post("/projects/demo/run", data={"scenario": "free", "unconstrained": "yes"})
+        self.assertEqual(free.status_code, 302)
+        metrics = read(self.projects / "demo" / "solver_outputs" / "free", "run_summary.csv")
+        self.assertIn({"metric": "capacity_mode", "value": "unconstrained"}, metrics)
+        again = self.client.post("/projects/demo/run", data={"scenario": "free", "unconstrained": "yes"})
+        self.assertEqual(again.get_data(as_text=True).count('name="unconstrained" value="yes"'), 2)
+
+        strict = self.client.post("/projects/demo/run", data={"scenario": "strict", "build_late": ["no"]})
+        self.assertEqual(strict.status_code, 302)
+        metrics = read(self.projects / "demo" / "solver_outputs" / "strict", "run_summary.csv")
+        self.assertIn({"metric": "build_late", "value": "not allowed"}, metrics)
+        ticked = self.client.post("/projects/demo/run", data={"scenario": "ticked", "build_late": ["no", "yes"]})
+        self.assertEqual(ticked.status_code, 302)
+        metrics = read(self.projects / "demo" / "solver_outputs" / "ticked", "run_summary.csv")
+        self.assertIn({"metric": "build_late", "value": "allowed"}, metrics)
 
         bad = self.client.post("/projects/demo/run", data={"scenario": "no spaces"})
         self.assertEqual(bad.status_code, 400)

@@ -15,6 +15,8 @@ Plan start **2024-05-01**. 2 demand lines for 3 units.
 | Units unfilled | 0 |
 | Planned shipments | 1 |
 | Units shipped (all lanes) | 2 |
+| Capacity | constrained |
+| Building late | allowed |
 
 ## Demand lines by status
 
@@ -35,6 +37,7 @@ A line is late if any of its units arrive late, so these units don't match the r
 | Capacity resources | none (production unlimited) |
 | Capacity days | 0 |
 | Item-locations made on a resource | 0 of 1 genesis |
+| WOS targets | none |
 
 ## Output files
 

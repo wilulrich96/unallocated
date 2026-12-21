@@ -5,6 +5,9 @@ plan always produces byte-for-byte identical files.
 """
 
 import csv
+from decimal import Decimal
+
+from .solver import WOS_ID
 
 
 def _iso(day):
@@ -17,6 +20,14 @@ def _qty(value):
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
+def _qty_text(value):
+    """_qty with thousands separators, for the summary page: 16,505 or 1,234.5."""
+    whole, _, frac = _qty(value).partition(".")
+    sign = "-" if whole.startswith("-") else ""
+    text = f"{sign}{int(whole.lstrip('-')):,}"
+    return f"{text}.{frac}" if frac else text
+
+
 def _days_late(arrival, need):
     return max(0, (arrival - need).days)
 
@@ -24,12 +35,14 @@ def _days_late(arrival, need):
 def build_tables(result):
     """Return {file name: (header, rows)} for every output file."""
     inputs = result.inputs
-    demand = sorted(inputs.demand, key=lambda d: (d.need_date, d.item, d.location, d.demand_id))
+    # Every line in planning order: real demand, and WOS lines (demand_id "WOS")
+    lines = result.lines
+    demand = [d for _, d in lines if d.demand_id != WOS_ID]
 
     # Planned shipments: every hop of every piece, combined when they share a lane and dates
     shipments = {}
-    for d in demand:
-        for piece in result.pieces[d.demand_id]:
+    for line_key, d in lines:
+        for piece in result.pieces[line_key]:
             for hop in piece.hops:
                 key = (hop.ship_date, d.item, hop.from_location, hop.to_location, hop.arrival_date)
                 shipments.setdefault(key, [hop.lead_time_days, 0])[1] += piece.qty
@@ -42,10 +55,11 @@ def build_tables(result):
     # Pegging and fulfilment
     pegging_rows, fulfilment_rows = [], []
     totals = {"on_time": 0, "late": 0, "unfilled": 0}
-    for d in demand:
+    wos_totals = {"lines": 0, "units": 0, "on_time": 0, "late": 0, "unfilled": 0}
+    for line_key, d in lines:
         on_time = late = 0
         last_arrival, worst = None, 0
-        for piece in result.pieces[d.demand_id]:
+        for piece in result.pieces[line_key]:
             arrival = piece.ready_date
             lateness = _days_late(arrival, d.need_date)
             route = " > ".join([h.from_location for h in piece.hops] + [d.location])
@@ -78,19 +92,29 @@ def build_tables(result):
             d.demand_id, d.item, d.location, _iso(d.need_date), d.qty,
             on_time, late, unfilled, _iso(last_arrival), worst, status,
         ])
-        totals["on_time"] += on_time
-        totals["late"] += late
-        totals["unfilled"] += unfilled
+        counts = wos_totals if d.demand_id == WOS_ID else totals
+        counts["on_time"] += on_time
+        counts["late"] += late
+        counts["unfilled"] += unfilled
+        if d.demand_id == WOS_ID:
+            wos_totals["lines"] += 1
+            wos_totals["units"] += d.qty
 
-    # Capacity utilisation for every resource and day in capacity.csv
+    # Capacity utilisation for every resource and day in capacity.csv. An unconstrained run
+    # can use more than the capacity (over_qty), or book a day with no capacity listed.
     capacity_rows = []
+    over_total = 0
     for resource in sorted(inputs.capacity):
         used_by_day = result.resource_used.get(resource, {})
-        for day, cap in sorted(inputs.capacity[resource].items()):
+        for day in sorted(set(inputs.capacity[resource]) | set(used_by_day)):
+            cap = inputs.capacity[resource].get(day, 0)
             used = used_by_day.get(day, 0)
+            over = max(used - cap, 0)
+            over_total += over
             pct = f"{used / cap * 100:.1f}" if cap else ""
             usable = "no" if day < inputs.plan_start_date else "yes"
-            capacity_rows.append([resource, _iso(day), _qty(cap), _qty(used), _qty(cap - used), pct, usable])
+            capacity_rows.append([resource, _iso(day), _qty(cap), _qty(used), _qty(cap - used),
+                                  _qty(over), pct, usable])
 
     demand_units = sum(d.qty for d in demand)
     filled = totals["on_time"] + totals["late"]
@@ -105,6 +129,8 @@ def build_tables(result):
         ["on_time_rate_pct", f"{totals['on_time'] / demand_units * 100:.1f}" if demand_units else ""],
         ["planned_shipments", len(shipment_rows)],
         ["units_shipped", sum(r[-1] for r in shipment_rows)],
+        ["capacity_mode", "unconstrained" if result.unconstrained else "constrained"],
+        ["build_late", "n/a" if result.unconstrained else ("allowed" if result.allow_late else "not allowed")],
     ]
 
     tables = {
@@ -124,12 +150,32 @@ def build_tables(result):
             pegging_rows,
         ),
         "capacity_utilization.csv": (
-            ["resource", "date", "capacity_qty", "used_qty", "remaining_qty",
+            ["resource", "date", "capacity_qty", "used_qty", "remaining_qty", "over_qty",
              "utilization_pct", "usable"],
             capacity_rows,
         ),
         "run_summary.csv": (["metric", "value"], summary_rows),
     }
+    if inputs.capacity:
+        summary_rows.append(["capacity_over_qty", _qty(over_total)])
+    if inputs.wos:
+        summary_rows += [
+            ["wos_targets", len(result.wos)],
+            ["wos_lines", wos_totals["lines"]],
+            ["wos_units", wos_totals["units"]],
+            ["wos_units_on_time", wos_totals["on_time"]],
+            ["wos_units_late", wos_totals["late"]],
+            ["wos_units_unfilled", wos_totals["unfilled"]],
+            ["wos_units_released", sum(p.released_qty for p in result.wos)],
+        ]
+        tables["wos_targets.csv"] = (
+            ["item", "location", "date", "wos", "target_qty", "wos_demand_qty", "released_qty",
+             "planned_qty", "held_qty", "held_pct"],
+            [[p.target.item, p.target.location, _iso(p.target.date), p.target.wos, p.target.target_qty,
+              p.wos_demand_qty, p.released_qty, p.planned_qty, p.held_qty,
+              f"{p.held_qty / p.target.target_qty * 100:.1f}" if p.target.target_qty else ""]
+             for p in result.wos],
+        )
     if not inputs.capacity:
         # No capacity inputs, so production is unlimited and there's nothing to report against
         del tables["capacity_utilization.csv"]
@@ -149,8 +195,91 @@ OUTPUT_FILES = {
     "planned_shipments.csv": "Every shipment: lane, ship and arrival dates, units",
     "item_location_pegging.csv": "Which supply source each demand line's units came from",
     "capacity_utilization.csv": "Capacity used on each resource and day",
+    "wos_targets.csv": "Each WOS target as a quantity, the WOS line planned for it, and stock held",
     "run_summary.csv": "The headline numbers in Results",
 }
+
+
+def _capacity_section(table, unconstrained, n):
+    """Per-resource capacity totals, from the plan start."""
+    header, rows = table
+    col = {name: i for i, name in enumerate(header)}
+    per = {}
+    for row in rows:
+        if row[col["usable"]] != "yes":
+            continue
+        cap, used, over = (Decimal(row[col[c]]) for c in ("capacity_qty", "used_qty", "over_qty"))
+        total = per.setdefault(row[col["resource"]], {"cap": 0, "used": 0, "over": 0, "days_over": 0,
+                                                         "peak": (0, "")})
+        total["cap"] += cap
+        total["used"] += used
+        total["over"] += over
+        total["days_over"] += 1 if over else 0
+        if used > total["peak"][0]:
+            total["peak"] = (used, row[col["date"]])
+    out = [
+        "## Capacity",
+        "",
+        "Over capacity is the capacity used above what's available. Only an unconstrained run "
+        "can go over." if not unconstrained else
+        "Over capacity is how much more each resource would need to make the plan without "
+        "anything being late for capacity.",
+        "",
+        "| resource | capacity | used | used % | peak day used | over capacity | dates over |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for resource in sorted(per):
+        t = per[resource]
+        pct = f"{t['used'] / t['cap'] * 100:.1f}%" if t["cap"] else ""
+        peak = f"{_qty_text(t['peak'][0])} on {t['peak'][1]}" if t["peak"][1] else ""
+        out.append(f"| {resource} | {_qty_text(t['cap'])} | {_qty_text(t['used'])} | {pct} | {peak} | "
+                   f"{_qty_text(t['over'])} | {n(t['days_over'])} |")
+    return out + [""]
+
+
+def _wos_section(table, metrics, n):
+    """How the weeks-of-supply targets were turned into quantities, and how they were met."""
+    header, rows = table
+    col = {name: i for i, name in enumerate(header)}
+    per = {}
+    for row in rows:
+        t = per.setdefault((row[col["item"]], row[col["location"]]), {"count": 0, "target": 0, "held": 0, "met": 0})
+        t["count"] += 1
+        t["target"] += row[col["target_qty"]]
+        t["held"] += row[col["held_qty"]]
+        t["met"] += min(row[col["held_qty"]], row[col["target_qty"]])
+    out = [
+        "## Weeks of supply",
+        "",
+        "WOS targets from `wos.csv` were turned into quantities using a first plan for demand "
+        "only: a target's quantity is the units that leave its location in the `wos` weeks "
+        "starting on its date. Those quantities were then planned like demand, as lines with "
+        "`demand_id` **WOS**, and they use capacity. Each WOS line is the rise in the target "
+        "since the last one. When a target falls, the stock above it is released for other "
+        "demand. **Held** is WOS stock already at the location on the target date; WOS units "
+        "built late only count once they arrive. The results above count real demand only. "
+        "`wos_targets.csv` has every target.",
+        "",
+        "![Weeks-of-supply targets](wos_targets.png)",
+        "",
+        "| measure | value |",
+        "|---|---|",
+        f"| Targets | {n(metrics['wos_targets'])} |",
+        f"| WOS lines planned | {n(metrics['wos_lines'])} |",
+        f"| WOS units | {n(metrics['wos_units'])} |",
+        f"| WOS units on time | {n(metrics['wos_units_on_time'])} |",
+        f"| WOS units late | {n(metrics['wos_units_late'])} |",
+        f"| WOS units unfilled | {n(metrics['wos_units_unfilled'])} |",
+        f"| Units released by falling targets | {n(metrics['wos_units_released'])} |",
+        "",
+        "| item | location | targets | average target | average held | target held |",
+        "|---|---|---|---|---|---|",
+    ]
+    for (item, location), t in sorted(per.items()):
+        pct = f"{t['met'] / t['target'] * 100:.1f}%" if t["target"] else ""
+        out.append(f"| {item} | {location} | {n(t['count'])} | {t['target'] / t['count']:,.0f} | "
+                   f"{t['held'] / t['count']:,.0f} | {pct} |")
+    return out + [""]
 
 
 def write_summary(tables, inputs, scenario, folder):
@@ -160,6 +289,8 @@ def write_summary(tables, inputs, scenario, folder):
     col = {name: i for i, name in enumerate(header)}
     status_lines, status_units = {}, {}
     for row in rows:
+        if row[col["demand_id"]] == WOS_ID:
+            continue  # WOS lines have their own section
         status = row[col["status"]]
         status_lines[status] = status_lines.get(status, 0) + 1
         status_units[status] = status_units.get(status, 0) + row[col["demand_qty"]]
@@ -168,12 +299,31 @@ def write_summary(tables, inputs, scenario, folder):
         return f"{value:,}" if isinstance(value, int) else str(value)
 
     capacity_days = sum(len(days) for days in inputs.capacity.values())
+    unconstrained = metrics["capacity_mode"] == "unconstrained"
     lines = [
         f"# Scenario summary: {scenario}",
         "",
         f"Plan start **{metrics['plan_start_date']}**. "
         f"{n(metrics['demand_lines'])} demand lines for {n(metrics['demand_units'])} units.",
         "",
+    ]
+    if unconstrained:
+        lines += [
+            "> **Unconstrained run.** Capacity didn't limit production. Every item was made just",
+            "> in time, and the capacity it used was booked to its top-priority resource. Used",
+            "> capacity can go over what's available, so this run shows how much capacity the",
+            "> plan really needs. Late units here come from lead times and stock, not capacity.",
+            "",
+        ]
+    elif metrics["build_late"] == "not allowed":
+        lines += [
+            "> **Building late not allowed.** Production only used capacity on or before each",
+            "> demand's need date, so demand that capacity couldn't meet in time is unfilled",
+            "> rather than late. Past-due demand can't be built at all, so it's unfilled unless",
+            "> stock covers it. Late units here come from lead times and stock.",
+            "",
+        ]
+    lines += [
         "![Fill rate](run_summary.png)",
         "",
         "## Results",
@@ -187,6 +337,8 @@ def write_summary(tables, inputs, scenario, folder):
         f"| Units unfilled | {n(metrics['units_unfilled'])} |",
         f"| Planned shipments | {n(metrics['planned_shipments'])} |",
         f"| Units shipped (all lanes) | {n(metrics['units_shipped'])} |",
+        f"| Capacity | {'unconstrained (recorded, not limiting)' if unconstrained else 'constrained'} |",
+        f"| Building late | {metrics['build_late'] if not unconstrained else 'n/a (unconstrained)'} |",
         "",
         "## Demand lines by status",
         "",
@@ -200,6 +352,12 @@ def write_summary(tables, inputs, scenario, folder):
             lines.append(f"| {status} | {n(status_lines[status])} | {n(status_units[status])} |")
     lines += [
         "",
+    ]
+    if "capacity_utilization.csv" in tables:
+        lines += _capacity_section(tables["capacity_utilization.csv"], unconstrained, n)
+    if "wos_targets.csv" in tables:
+        lines += _wos_section(tables["wos_targets.csv"], metrics, n)
+    lines += [
         "## Inputs used",
         "",
         "| input | count |",
@@ -211,6 +369,7 @@ def write_summary(tables, inputs, scenario, folder):
         f"| Capacity resources | {n(len(inputs.capacity)) if inputs.capacity else 'none (production unlimited)'} |",
         f"| Capacity days | {n(capacity_days)} |",
         f"| Item-locations made on a resource | {n(len(inputs.resources))} of {n(len(inputs.genesis))} genesis |",
+        f"| WOS targets | {n(sum(len(days) for days in inputs.wos.values())) if inputs.wos else 'none'} |",
         "",
         "## Output files",
         "",

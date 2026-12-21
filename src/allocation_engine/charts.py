@@ -142,8 +142,10 @@ def _rows(table):
 # ---------- one chart per output ----------
 
 def chart_demand_fulfillment(table, path):
-    rows = _rows(table)
-    fig, ax = _figure(3.8, "Demand by need month", "Units on time, late and unfilled")
+    rows = [r for r in _rows(table) if r["demand_id"] != "WOS"]
+    has_wos = len(rows) < len(table[1])
+    fig, ax = _figure(3.8, "Demand by need month", "Units on time, late and unfilled"
+                      + (" (WOS lines not included)" if has_wos else ""))
     by_status = {s: Counter() for s in STATUS}
     for r in rows:
         month = _month_of(r["need_date"])
@@ -222,7 +224,7 @@ MAX_RESOURCES = 12
 PANEL_IN = 1.35  # height of one resource's panel
 
 
-def chart_capacity(table, path):
+def chart_capacity(table, path, unconstrained=False):
     """Small multiples, one panel per resource: capacity used on each date against capacity.
 
     Panels share the date axis. Each has its own value scale, so a small resource's
@@ -238,6 +240,8 @@ def chart_capacity(table, path):
     names = names[:MAX_RESOURCES]
 
     subtitle = "Capacity used on each date against the capacity available, from the plan start"
+    if unconstrained:
+        subtitle = "Unconstrained run: capacity the plan needs on each date, against what's available"
     if hidden > 0:
         subtitle += f" (first {MAX_RESOURCES} resources; {hidden} more in the table)"
     if not names:
@@ -247,29 +251,21 @@ def chart_capacity(table, path):
         _save(fig, path)
         return
 
-    header_in, footer_in = 1.3, 0.4
-    height = header_in + footer_in + PANEL_IN * len(names)
-    fig, axes = plt.subplots(len(names), 1, figsize=(WIDTH_IN, height), dpi=DPI,
-                             sharex=True, squeeze=False)
-    axes = [row[0] for row in axes]
-    fig.patch.set_facecolor(SURFACE)
-    fig.text(0.01, 1 - 0.12 / height, "Capacity used by resource", color=INK, fontsize=12,
-             fontweight="bold", va="top")
-    fig.text(0.01, 1 - 0.44 / height, subtitle, color=INK_2, fontsize=10, va="top")
+    fig, axes, height = _panel_figure(len(names), "Capacity used by resource", subtitle)
+    width = _date_bar_width(fig, {d for days in by_resource.values() for d in days})
 
-    all_dates = sorted({d for days in by_resource.values() for d in days})
-    gaps = [(b - a).days for a, b in zip(all_dates, all_dates[1:])]
-    step_days = min(gaps) if gaps else 1
-    plot_px = fig.get_figwidth() * DPI * 0.86
-    span_days = max((all_dates[-1] - all_dates[0]).days + step_days, 1)
-    width = min(step_days * 0.7, MAX_BAR_PX / plot_px * span_days)
-
+    any_over = False
     for ax, name in zip(axes, names):
         ax.set_facecolor(SURFACE)
         days = sorted(by_resource[name])
         used = [by_resource[name][d][0] for d in days]
         cap = [by_resource[name][d][1] for d in days]
-        ax.bar(days, used, width, color=SLOTS[0])
+        within = [min(u, c) for u, c in zip(used, cap)]
+        over = [max(u - c, 0) for u, c in zip(used, cap)]
+        any_over = any_over or any(over)
+        ax.bar(days, within, width, color=SLOTS[0])
+        if any(over):
+            ax.bar(days, over, width, bottom=within, color=STATUS["unfilled"])
         ax.step(days, cap, where="mid", color=SLOTS[1], linewidth=2 * 72 / DPI, solid_joinstyle="round")
         total_cap = sum(cap)
         pct = sum(used) / total_cap * 100 if total_cap else 0
@@ -277,12 +273,80 @@ def chart_capacity(table, path):
         _value_axis(ax)
         ax.yaxis.set_major_locator(MaxNLocator(nbins=3, integer=True))
         ax.set_ylim(0, max(cap + used) * 1.15 or 1)
+    names_, colors = ["Used", "Capacity"], [SLOTS[0], SLOTS[1]]
+    if any_over:
+        names_.insert(1, "Over capacity")
+        colors.insert(1, STATUS["unfilled"])
+    _finish_panels(fig, axes, height, names_, colors, path)
+
+
+PANEL_HEADER_IN, PANEL_FOOTER_IN = 1.3, 0.4
+
+
+def _panel_figure(count, title, subtitle):
+    """A figure with `count` stacked panels sharing a date axis. Returns (fig, axes, height)."""
+    height = PANEL_HEADER_IN + PANEL_FOOTER_IN + PANEL_IN * count
+    fig, axes = plt.subplots(count, 1, figsize=(WIDTH_IN, height), dpi=DPI, sharex=True, squeeze=False)
+    axes = [row[0] for row in axes]
+    fig.patch.set_facecolor(SURFACE)
+    fig.text(0.01, 1 - 0.12 / height, title, color=INK, fontsize=12, fontweight="bold", va="top")
+    fig.text(0.01, 1 - 0.44 / height, subtitle, color=INK_2, fontsize=10, va="top")
+    for ax in axes:
+        ax.set_facecolor(SURFACE)
+    return fig, axes, height
+
+
+def _date_bar_width(fig, dates):
+    """Bar width in days: 70% of the gap between dates, and never over MAX_BAR_PX."""
+    dates = sorted(dates)
+    gaps = [(b - a).days for a, b in zip(dates, dates[1:])]
+    step_days = min(gaps) if gaps else 1
+    plot_px = fig.get_figwidth() * DPI * 0.86
+    span_days = max((dates[-1] - dates[0]).days + step_days, 1)
+    return min(step_days * 0.7, MAX_BAR_PX / plot_px * span_days)
+
+
+def _finish_panels(fig, axes, height, legend_names, legend_colors, path):
     axes[-1].xaxis.set_major_formatter(DateFormatter("%b %Y"))
     axes[-1].xaxis.set_major_locator(AutoDateLocator(maxticks=12))
-    _legend(fig, ["Used", "Capacity"], [SLOTS[0], SLOTS[1]], 1 - 0.72 / height)
-    fig.subplots_adjust(left=0.07, right=0.99, top=1 - header_in / height,
-                        bottom=footer_in / height, hspace=0.55)
+    _legend(fig, legend_names, legend_colors, 1 - 0.72 / height)
+    fig.subplots_adjust(left=0.07, right=0.99, top=1 - PANEL_HEADER_IN / height,
+                        bottom=PANEL_FOOTER_IN / height, hspace=0.55)
     _save(fig, path)
+
+
+def chart_wos(table, path):
+    """One panel per item-location: stock held for WOS on each target date, against the target."""
+    by_key = defaultdict(dict)  # "item at location" -> {date: (held, target)}
+    for r in _rows(table):
+        by_key[f"{r['item']} at {r['location']}"][date.fromisoformat(r["date"])] = (
+            _num(r["held_qty"]), _num(r["target_qty"]))
+    names = sorted(by_key)
+    hidden = len(names) - MAX_RESOURCES
+    names = names[:MAX_RESOURCES]
+    subtitle = "Stock held for weeks of supply on each target date, against the target quantity"
+    if hidden > 0:
+        subtitle += f" (first {MAX_RESOURCES}; {hidden} more in the table)"
+    if not names:
+        fig, ax = _figure(3.0, "Weeks-of-supply targets", subtitle)
+        _empty(ax, "No WOS targets")
+        fig.subplots_adjust(left=0.06, right=0.99, top=0.72, bottom=0.12)
+        _save(fig, path)
+        return
+    fig, axes, height = _panel_figure(len(names), "Weeks-of-supply targets", subtitle)
+    width = _date_bar_width(fig, {d for days in by_key.values() for d in days})
+    for ax, name in zip(axes, names):
+        days = sorted(by_key[name])
+        held = [by_key[name][d][0] for d in days]
+        target = [by_key[name][d][1] for d in days]
+        ax.bar(days, held, width, color=SLOTS[0])
+        ax.step(days, target, where="mid", color=SLOTS[1], linewidth=2 * 72 / DPI, solid_joinstyle="round")
+        met = sum(min(h, t) for h, t in zip(held, target)) / sum(target) * 100 if sum(target) else 0
+        ax.set_title(f"{name}  ·  {met:.1f}% of target held", loc="left", color=INK, fontsize=10, pad=4)
+        _value_axis(ax)
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=3, integer=True))
+        ax.set_ylim(0, max(held + target) * 1.15 or 1)
+    _finish_panels(fig, axes, height, ["Stock held", "Target"], [SLOTS[0], SLOTS[1]], path)
 
 
 def chart_run_summary(table, path):
@@ -321,11 +385,18 @@ CHARTS = {
     "item_location_pegging.csv": chart_pegging,
     "capacity_utilization.csv": chart_capacity,
     "run_summary.csv": chart_run_summary,
+    "wos_targets.csv": chart_wos,
 }
 
 
 def write_charts(tables, folder):
     """Write <table name>.png beside each output CSV that was made."""
+    unconstrained = ("capacity_mode", "unconstrained") in [tuple(r) for r in tables["run_summary.csv"][1]]
     for name, draw in CHARTS.items():
-        if name in tables:
-            draw(tables[name], folder / name.replace(".csv", ".png"))
+        if name not in tables:
+            continue
+        target = folder / name.replace(".csv", ".png")
+        if draw is chart_capacity:
+            draw(tables[name], target, unconstrained)
+        else:
+            draw(tables[name], target)
