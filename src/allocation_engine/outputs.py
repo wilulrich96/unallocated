@@ -87,6 +87,25 @@ def _inventory_rows(result):
     return rows
 
 
+def _production_rows(result):
+    """The build plan: units made at each location, on each resource, for each item and date.
+
+    The date is when the units are finished: the capacity date they used, or the
+    just-in-time date for unlimited production (no resource). Split into units for demand
+    and units for WOS lines.
+    """
+    made = {}  # (location, resource, item, date) -> [demand units, WOS units]
+    for line_key, d in result.lines:
+        for piece in result.pieces[line_key]:
+            if piece.supply_type == "production":
+                key = (piece.supply_location, piece.resource, d.item, piece.supply_date)
+                made.setdefault(key, [0, 0])[1 if d.demand_id == WOS_ID else 0] += piece.qty
+    return [
+        [location, resource, item, _iso(day), demand_qty + wos_qty, demand_qty, wos_qty]
+        for (location, resource, item, day), (demand_qty, wos_qty) in sorted(made.items())
+    ]
+
+
 def build_tables(result):
     """Return {file name: (header, rows)} for every output file."""
     inputs = result.inputs
@@ -211,6 +230,10 @@ def build_tables(result):
         ),
         "run_summary.csv": (["metric", "value"], summary_rows),
         "inventory_report.csv": (INVENTORY_COLUMNS, _inventory_rows(result)),
+        "production_plan.csv": (
+            ["location", "resource", "item", "production_end_date", "qty", "demand_qty", "wos_qty"],
+            _production_rows(result),
+        ),
     }
     if inputs.capacity:
         summary_rows.append(["capacity_over_qty", _qty(over_total)])
@@ -248,6 +271,7 @@ def write_tables(tables, folder):
 
 OUTPUT_FILES = {
     "demand_fulfillment.csv": "On-time, late and unfilled units for each demand line",
+    "production_plan.csv": "The build plan: units made by location, resource, item and production end date",
     "planned_shipments.csv": "Every shipment: lane, ship and arrival dates, units",
     "item_location_pegging.csv": "Which supply source each demand line's units came from",
     "capacity_utilization.csv": "Capacity used on each resource and day",
@@ -308,9 +332,11 @@ def _wos_section(table, metrics, n):
     out = [
         "## Weeks of supply",
         "",
-        "WOS targets from `wos.csv` were turned into quantities using a first plan for demand "
-        "only: a target's quantity is the units that leave its location in the `wos` weeks "
-        "starting on its date. Those quantities were then planned like demand, as lines with "
+        "WOS targets from `wos.csv` were turned into quantities from need dates: a target's "
+        "quantity is the forward demand that needs to leave its location in the `wos` weeks "
+        "after the target's week (need date less the lead times still ahead). Demand already "
+        "past due at the plan start isn't counted, because stock on hand goes to that backlog "
+        "first, so targets are net of backlog. Those quantities were then planned like demand, as lines with "
         "`demand_id` **WOS**, and they use capacity. Each WOS line is the rise in the target "
         "since the last one. When a target falls, the stock above it is released for other "
         "demand. **Held** is WOS stock already at the location on the target date; WOS units "

@@ -23,9 +23,11 @@ day. Used capacity can then exceed what's available, which shows how much the pl
 really needs.
 
 Weeks-of-supply targets (wos.csv) are planned in two passes. The first pass plans demand
-only. Each target is then turned into a quantity: the units that leave the location (or
-are delivered there) in the `wos` weeks starting on the target date, in that plan. The
-second pass plans those quantities like demand, with demand_id "WOS": each WOS line is
+only, unconstrained, just to find the route each unit takes. Each target is then turned
+into a quantity from need dates: the forward demand that needs to leave the location (or
+is needed there) in the `wos` weeks after the target's week. A unit needs to leave a
+location on its need date less the lead times still ahead of it. Demand already past due
+at the plan start isn't counted, because stock on hand nets it out. The second pass plans those quantities like demand, with demand_id "WOS": each WOS line is
 the rise in the target since the last one, and it's planned after real demand due the
 same day. When a target falls, the stock held above it is released at that location on
 that date, and later demand can use it.
@@ -221,23 +223,33 @@ class _Solver:
 
 
 def wos_targets(result):
-    """Turn wos.csv into quantities, using the plan for demand in `result`.
+    """Turn wos.csv into quantities from need dates.
 
-    A target's quantity is the units leaving the location (shipped out, or delivered to
-    demand there) in the `wos` weeks starting on the target date.
+    `result` is a demand-only plan, used only for the route each unit takes. Along that
+    route, a unit needs to leave each location on its need date less the lead times of
+    the hops still ahead, and is needed at the demand location on its need date.
+
+    A target on date D covers the `wos` weeks after D's week: needs on or after D + 7 days
+    and before D + 7 * (wos + 1) days. Demand due before the plan start is left out: it's
+    backlog, and stock on hand is used for it first.
     """
-    outflow = {}  # (item, location) -> [(date, units)]
+    start = result.inputs.plan_start_date
+    needs = {}  # (item, location) -> [(date the units need to leave or be there, units)]
     for line_key, demand in result.lines:
+        if demand.need_date < start:
+            continue
         for piece in result.pieces[line_key]:
-            for hop in piece.hops:
-                outflow.setdefault((demand.item, hop.from_location), []).append((hop.ship_date, piece.qty))
-            outflow.setdefault((demand.item, demand.location), []).append((piece.ready_date, piece.qty))
+            leave = demand.need_date
+            needs.setdefault((demand.item, demand.location), []).append((leave, piece.qty))
+            for hop in reversed(piece.hops):  # walk back up the route from the demand
+                leave -= timedelta(days=hop.lead_time_days)
+                needs.setdefault((demand.item, hop.from_location), []).append((leave, piece.qty))
     targets = []
     for key in sorted(result.inputs.wos):
-        flows = outflow.get(key, [])
+        flows = needs.get(key, [])
         for day, weeks in sorted(result.inputs.wos[key].items()):
-            end = day + timedelta(weeks=weeks)
-            qty = sum(units for when, units in flows if day <= when < end)
+            first, end = day + timedelta(weeks=1), day + timedelta(weeks=weeks + 1)
+            qty = sum(units for when, units in flows if first <= when < end)
             targets.append(WosTarget(key[0], key[1], day, weeks, qty))
     return targets
 
@@ -299,7 +311,8 @@ def solve(inputs, unconstrained=False, allow_late=True):
     after a demand's need date.
     """
     allow_late = allow_late or unconstrained
-    result = _plan(inputs, unconstrained, allow_late, [])
-    if inputs.wos:
-        result = _plan(inputs, unconstrained, allow_late, wos_targets(result))
-    return result
+    if not inputs.wos:
+        return _plan(inputs, unconstrained, allow_late, [])
+    # Routes for sizing come from an unconstrained demand-only plan, so every unit has one
+    routes = _plan(inputs, True, True, [])
+    return _plan(inputs, unconstrained, allow_late, wos_targets(routes))

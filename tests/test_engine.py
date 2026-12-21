@@ -106,6 +106,10 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(pick("dc", 7), ("2024-06-19", "2", "0", "2", "4", "0", "0"))
         self.assertEqual(pick("store", 7)[-1], "1")  # store stock waits for the need date
         self.assertEqual(pick("store", 8), ("2024-06-26", "1", "0", "4", "0", "5", "0"))
+        # unlimited production has no resource, and is finished just in time to ship
+        plan = read(folder / "solver_outputs" / "base", "production_plan.csv")
+        self.assertEqual([(r["location"], r["resource"], r["production_end_date"], r["qty"], r["wos_qty"])
+                          for r in plan], [("plant", "", "2024-06-15", "2", "0")])
 
     def test_lane_priority_beats_lead_time(self):
         folder = self.project(
@@ -152,6 +156,10 @@ line1,2024-06-10,4
                                ("line1", "2024-05-20", "3", "yes"), ("line1", "2024-06-10", "4", "yes")])
         pegs = {r["resource"] for r in read(out, "item_location_pegging.csv")}
         self.assertEqual(pegs, {"line1"})
+        plan = [(r["location"], r["resource"], r["item"], r["production_end_date"], r["qty"])
+                for r in read(out, "production_plan.csv")]
+        self.assertEqual(plan, [("plant", "line1", "A", "2024-05-10", "2"), ("plant", "line1", "A", "2024-05-20", "3"),
+                                ("plant", "line1", "A", "2024-06-10", "4")])
         row = read(out, "demand_fulfillment.csv")[0]
         self.assertEqual((row["on_time_qty"], row["late_qty"], row["unfilled_qty"]), ("5", "4", "1"))
 
@@ -246,9 +254,10 @@ A,plant,late_line,,1
     def test_wos_targets_planned_like_demand(self):
         folder = self.project(
             item_location_csv="item,location,genesis,onhand_qty\nA,plant,TRUE,\nA,dc,FALSE,",
-            lanes_csv="item,from_location,to_location,lead_time_days\nA,plant,dc,0\nA,dc,store,0",
+            lanes_csv="item,from_location,to_location,lead_time_days\nA,plant,dc,0\nA,dc,store,2",
             demand_csv="""
 item,location,need_date,demand_qty
+A,store,2024-04-20,7
 A,store,2024-06-03,10
 A,store,2024-06-10,10
 A,store,2024-06-17,10
@@ -259,22 +268,31 @@ A,store,2024-06-20,5
         out = run_project(folder)
         targets = [(r["date"], r["target_qty"], r["wos_demand_qty"], r["released_qty"], r["held_qty"])
                    for r in read(out, "wos_targets.csv")]
-        # quantities come from the demand-only plan: the units leaving dc in the target's weeks
+        # Sized from need dates: units leave dc 2 days before they're needed at the store
+        # (06-01, 06-08, 06-15, 06-18). A target covers the weeks after its own week, and the
+        # past-due line (04-20) isn't counted.
+        #   06-03, 1 week:  leaving 06-10 to 06-16 -> the 06-17 line, 10
+        #   06-10, 2 weeks: leaving 06-17 to 06-30 -> the 06-20 line, 5
+        #   06-17, 0 weeks: nothing
         self.assertEqual(targets, [("2024-06-03", "10", "10", "0", "10"),
-                                   ("2024-06-10", "25", "15", "0", "25"),
-                                   ("2024-06-17", "0", "0", "25", "0")])
+                                   ("2024-06-10", "5", "0", "5", "5"),
+                                   ("2024-06-17", "0", "0", "5", "0")])
         wos = [(r["need_date"], r["demand_qty"], r["status"])
                for r in read(out, "demand_fulfillment.csv") if r["demand_id"] == "WOS"]
-        self.assertEqual(wos, [("2024-06-03", "10", "on time"), ("2024-06-10", "15", "on time")])
-        last = [r for r in read(out, "item_location_pegging.csv") if r["need_date"] == "2024-06-20"]
-        self.assertEqual([(r["supply_location"], r["supply_type"]) for r in last], [("dc", "WOS stock")])
+        self.assertEqual(wos, [("2024-06-03", "10", "on time")])
+        pegs = read(out, "item_location_pegging.csv")
+        supply = lambda need: sorted((r["supply_type"], r["qty"]) for r in pegs if r["need_date"] == need
+                                     and r["demand_id"] != "WOS")
+        self.assertEqual(supply("2024-06-17"), [("WOS stock", "5"), ("production", "5")])  # released 06-10
+        self.assertEqual(supply("2024-06-20"), [("WOS stock", "5")])  # released 06-17
         metrics = {r["metric"]: r["value"] for r in read(out, "run_summary.csv")}
         self.assertEqual((metrics["demand_units"], metrics["wos_units"], metrics["wos_units_released"]),
-                         ("35", "25", "25"))
+                         ("42", "10", "10"))
         self.assertTrue((out / "wos_targets.png").exists())
         summary = (out / "summary.md").read_text(encoding="utf-8")
         self.assertIn("## Weeks of supply", summary)
         self.assertIn("| on time | 4 | 35 |", summary)  # real demand only
+        self.assertIn("| late | 1 | 7 |", summary)
 
     def test_capacity_needs_its_mapping(self):
         folder = self.project(demand_csv="item,location,need_date,demand_qty\nA,store,2024-06-30,1",
@@ -313,7 +331,7 @@ A,dc,2024-06-30,1
         self.assertEqual(sorted(first), [
             "demand_fulfillment.csv",
             "demand_fulfillment.png", "inventory_report.csv", "item_location_pegging.csv", "item_location_pegging.png",
-            "planned_shipments.csv", "planned_shipments.png", "run_summary.csv", "run_summary.png",
+            "planned_shipments.csv", "planned_shipments.png", "production_plan.csv", "production_plan.png", "run_summary.csv", "run_summary.png",
             "summary.md"])
 
     def test_bad_inputs_list_every_problem(self):

@@ -13,13 +13,13 @@ Plan start **2026-09-07**. 3,886 demand lines for 85,553 units.
 
 | measure | value |
 |---|---|
-| Fill rate | 94.4% |
-| On-time rate | 93.4% |
-| Units on time | 79,920 |
+| Fill rate | 94.5% |
+| On-time rate | 93.5% |
+| Units on time | 80,028 |
 | Units late | 816 |
-| Units unfilled | 4,817 |
-| Planned shipments | 4,726 |
-| Units shipped (all lanes) | 161,844 |
+| Units unfilled | 4,709 |
+| Planned shipments | 4,705 |
+| Units shipped (all lanes) | 161,358 |
 | Capacity | constrained |
 | Building late | not allowed |
 
@@ -29,10 +29,10 @@ A line is late if any of its units arrive late, so these units don't match the r
 
 | status | lines | units |
 |---|---|---|
-| on time | 3,654 | 79,832 |
+| on time | 3,656 | 79,966 |
 | late | 42 | 757 |
-| partly filled | 9 | 381 |
-| unfilled | 181 | 4,583 |
+| partly filled | 9 | 358 |
+| unfilled | 179 | 4,472 |
 
 ## Capacity
 
@@ -40,39 +40,39 @@ Over capacity is the capacity used above what's available. Only an unconstrained
 
 | resource | capacity | used | used % | peak day used | over capacity | dates over |
 |---|---|---|---|---|---|---|
-| MTB-BASE | 16,505 | 9,365 | 56.7% | 140 on 2028-02-28 | 0 | 0 |
-| MTB-CARBON | 64,535 | 39,659 | 61.5% | 580 on 2028-02-28 | 0 | 0 |
-| ROAD-BASE | 14,795 | 10,017 | 67.7% | 150 on 2027-02-08 | 0 | 0 |
-| ROAD-CARBON | 27,315 | 20,102 | 73.6% | 230 on 2026-09-07 | 0 | 0 |
+| MTB-BASE | 16,505 | 9,279 | 56.2% | 130 on 2026-09-14 | 0 | 0 |
+| MTB-CARBON | 64,535 | 39,225 | 60.8% | 552 on 2028-02-07 | 0 | 0 |
+| ROAD-BASE | 14,795 | 9,967 | 67.4% | 142 on 2026-12-28 | 0 | 0 |
+| ROAD-CARBON | 27,315 | 20,078 | 73.5% | 230 on 2026-09-07 | 0 | 0 |
 
 ## Weeks of supply
 
-WOS targets from `wos.csv` were turned into quantities using a first plan for demand only: a target's quantity is the units that leave its location in the `wos` weeks starting on its date. Those quantities were then planned like demand, as lines with `demand_id` **WOS**, and they use capacity. Each WOS line is the rise in the target since the last one. When a target falls, the stock above it is released for other demand. **Held** is WOS stock already at the location on the target date; WOS units built late only count once they arrive. The results above count real demand only. `wos_targets.csv` has every target.
+WOS targets from `wos.csv` were turned into quantities from need dates: a target's quantity is the forward demand that needs to leave its location in the `wos` weeks after the target's week (need date less the lead times still ahead). Demand already past due at the plan start isn't counted, because stock on hand goes to that backlog first, so targets are net of backlog. Those quantities were then planned like demand, as lines with `demand_id` **WOS**, and they use capacity. Each WOS line is the rise in the target since the last one. When a target falls, the stock above it is released for other demand. **Held** is WOS stock already at the location on the target date; WOS units built late only count once they arrive. The results above count real demand only. `wos_targets.csv` has every target.
 
 ![Weeks-of-supply targets](wos_targets.png)
 
 | measure | value |
 |---|---|
 | Targets | 1,210 |
-| WOS lines planned | 464 |
-| WOS units | 19,371 |
-| WOS units on time | 13,598 |
+| WOS lines planned | 454 |
+| WOS units | 18,760 |
+| WOS units on time | 13,439 |
 | WOS units late | 262 |
-| WOS units unfilled | 5,511 |
-| Units released by falling targets | 13,158 |
+| WOS units unfilled | 5,059 |
+| Units released by falling targets | 13,701 |
 
 | item | location | targets | average target | average held | target held |
 |---|---|---|---|---|---|
-| RW-1378 | CMH-DC | 121 | 372 | 299 | 80.3% |
-| RW-2984 | CMH-DC | 121 | 623 | 481 | 77.2% |
-| RW-3980 | CMH-DC | 121 | 436 | 325 | 74.5% |
-| RW-4418 | CMH-DC | 121 | 1,986 | 1,603 | 80.7% |
-| RW-6416 | CMH-DC | 121 | 1,191 | 972 | 81.6% |
-| RW-7298 | CMH-DC | 121 | 264 | 225 | 85.3% |
-| RW-9304 | CMH-DC | 121 | 1,498 | 1,121 | 74.8% |
-| RW-9324 | CMH-DC | 121 | 215 | 215 | 100.0% |
-| RW-9835 | CMH-DC | 121 | 440 | 341 | 77.6% |
-| RW-9901 | CMH-DC | 121 | 849 | 629 | 74.1% |
+| RW-1378 | CMH-DC | 121 | 368 | 298 | 81.0% |
+| RW-2984 | CMH-DC | 121 | 615 | 480 | 78.0% |
+| RW-3980 | CMH-DC | 121 | 431 | 319 | 73.9% |
+| RW-4418 | CMH-DC | 121 | 1,978 | 1,549 | 78.3% |
+| RW-6416 | CMH-DC | 121 | 1,187 | 940 | 79.2% |
+| RW-7298 | CMH-DC | 121 | 260 | 224 | 86.1% |
+| RW-9304 | CMH-DC | 121 | 1,490 | 1,105 | 74.2% |
+| RW-9324 | CMH-DC | 121 | 214 | 214 | 100.0% |
+| RW-9835 | CMH-DC | 121 | 432 | 339 | 78.5% |
+| RW-9901 | CMH-DC | 121 | 842 | 622 | 73.9% |
 
 ## Inputs used
 
@@ -92,6 +92,7 @@ WOS targets from `wos.csv` were turned into quantities using a first plan for de
 | file | what it holds |
 |---|---|
 | `demand_fulfillment.csv` | On-time, late and unfilled units for each demand line |
+| `production_plan.csv` | The build plan: units made by location, resource, item and production end date |
 | `planned_shipments.csv` | Every shipment: lane, ship and arrival dates, units |
 | `item_location_pegging.csv` | Which supply source each demand line's units came from |
 | `capacity_utilization.csv` | Capacity used on each resource and day |

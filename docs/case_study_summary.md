@@ -21,17 +21,17 @@ The full list, with the numbers that tie back to the raw data, is in the project
 
 - **Plans one line at a time, by need date.** For each line it uses stock first, then production, then upstream lanes in priority order. The same inputs always give identical outputs.
 - **Respects capacity by resource,** with usage rates and resource priorities. It pre-builds when it can and builds late when it must.
-- **Plans WOS targets:** it converts weeks into units from a demand-only plan, then plans those units as `WOS` lines that use capacity.
+- **Plans WOS targets:** it converts weeks into units from forward demand by need date, net of backlog, then plans those units as `WOS` lines that use capacity.
 - **Run options:**
   - *Unconstrained* shows how much capacity the plan really needs.
   - *No building late* turns shortfalls into unfilled demand.
-- **Reports** demand fulfillment, shipments, pegging, capacity use, WOS targets and weekly inventory.
+- **Reports** the weekly build plan (`production_plan.csv`), demand fulfillment, shipments, pegging, capacity use, WOS targets and weekly inventory.
 
 | RedWheel scenario | On time | Late units | Unfilled units | Capacity over |
 |---|---|---|---|---|
-| `base` | 74.7% | 21,684 | 0 | 0 |
-| `unconstrained` | 93.9% | 5,243 | 0 | 16,599 |
-| `no_late_builds` | 93.4% | 816 | 4,817 | 0 |
+| `base` | 71.3% | 24,570 | 0 | 0 |
+| `unconstrained` | 93.9% | 5,243 | 0 | 10,998 |
+| `no_late_builds` | 93.5% | 816 | 4,709 | 0 |
 
 These percentages and units are for real demand only, so WOS lines are left out. In `base`, building WOS stock takes capacity that later orders needed. The extra capacity needed falls mostly in the first week, for past-due carbon MTB orders, and in the July 2027 road carbon peak.
 

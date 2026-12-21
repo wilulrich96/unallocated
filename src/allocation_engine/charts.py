@@ -189,6 +189,34 @@ def chart_planned_shipments(table, path):
     _save(fig, path)
 
 
+def chart_production(table, path):
+    """Units built each month, stacked by resource (or location, for unlimited production)."""
+    rows = _rows(table)
+    fig, ax = _figure(3.8, "Production plan by month", "Units built on each resource, by production end month")
+    by_source = defaultdict(Counter)
+    for r in rows:
+        source = r["resource"] or f"{r['location']} (unlimited)"
+        by_source[source][_month_of(r["production_end_date"])] += _num(r["qty"])
+    months = _months({m for counts in by_source.values() for m in counts})
+    if not months:
+        _empty(ax, "Nothing is built: all demand is met from stock")
+    else:
+        # Color follows the resource (alphabetical), never its rank; past 8 the smallest fold into Other
+        totals = {s: sum(c.values()) for s, c in by_source.items()}
+        keep = sorted(sorted(totals, key=lambda s: (-totals[s], s))[:7]) if len(totals) > 8 else sorted(totals)
+        series = [(s, SLOTS[i], by_source[s]) for i, s in enumerate(keep)]
+        other = Counter()
+        for s in totals:
+            if s not in keep:
+                other.update(by_source[s])
+        if other:
+            series.append(("Other", OTHER, other))
+        _monthly_columns(fig, ax, months, series)
+        _legend(fig, [s[0] for s in series], [s[1] for s in series], 0.83)
+    fig.subplots_adjust(left=0.06, right=0.99, top=0.72, bottom=0.12)
+    _save(fig, path)
+
+
 def chart_pegging(table, path):
     rows = _rows(table)
     source = defaultdict(Counter)
@@ -385,6 +413,7 @@ CHARTS = {
     "item_location_pegging.csv": chart_pegging,
     "capacity_utilization.csv": chart_capacity,
     "run_summary.csv": chart_run_summary,
+    "production_plan.csv": chart_production,
     "wos_targets.csv": chart_wos,
 }
 

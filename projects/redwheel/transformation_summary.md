@@ -86,8 +86,9 @@ location.
   every channel.
 - **Per SKU:** each SKU gets its line's target, as the notes say WOS must be checked per SKU.
 - **Year:** road bikes use 8 weeks for target dates in 2026 and 2027, and 10 from 2028.
-- **The engine turns weeks into units** from a demand-only plan: the units leaving
-  `CMH-DC` in the target's weeks. Forecast after 2028-12-25 was left out, so
+- **The engine turns weeks into units** from need dates: the forward demand that needs to
+  leave `CMH-DC` in the weeks after the target's week. Past-due orders aren't counted, because
+  stock goes to them first, so targets are net of backlog. Forecast after 2028-12-25 was left out, so
   targets in the last weeks of 2028 only count demand up to that date and fall off.
 
 ## Known limits

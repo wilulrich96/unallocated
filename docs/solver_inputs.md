@@ -101,9 +101,13 @@ Weeks-of-supply targets: how many weeks of outbound demand to hold as stock at a
 
 The solver plans these in two passes:
 
-1. It plans demand only, then turns each target into a quantity: the units that leave
-   the location (shipped out, or delivered to demand there) in the `wos` weeks starting
-   on the target date.
+1. It turns each target into a quantity from **need dates**: the forward demand that
+   needs to leave the location (or is needed there) in the `wos` weeks after the
+   target's week, so from 7 days after the target date. A unit needs to leave a location
+   on its need date less the lead times still ahead of it on its route. Routes come from
+   a quick demand-only plan, run unconstrained. Demand already past due at the plan start
+   isn't counted. It's backlog, and stock on hand is used for it first, so the target is
+   net of backlog.
 2. It plans again with those quantities as WOS lines (`demand_id` **WOS**), like demand:
    by date, after real demand due the same day, using stock, capacity and lanes. Each WOS
    line is the rise in the target since the last one. When a target falls, the stock
@@ -161,6 +165,7 @@ The same inputs always give byte-for-byte identical outputs.
 | file | one row per |
 |---|---|
 | `demand_fulfillment.csv` | Demand line: on-time, late and unfilled units, and a status |
+| `production_plan.csv` | The build plan. Location, resource, item and production end date (the date the units are finished: the capacity date used, or the just-in-time date for unlimited production, which has no resource), with units built, split into `demand_qty` and `wos_qty`. |
 | `planned_shipments.csv` | Shipment: item, lane, ship and arrival dates, and units. Demand lines sharing a lane and dates are combined. |
 | `item_location_pegging.csv` | Units pegged from a supply source to a demand line, with the resource used, the route and shipment IDs |
 | `capacity_utilization.csv` | Resource and day: capacity, capacity used, remaining, over capacity (unconstrained runs) and utilization. Only written when `capacity.csv` is given. |
