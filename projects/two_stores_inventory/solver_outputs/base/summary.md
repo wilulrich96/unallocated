@@ -32,7 +32,9 @@ A line is late if any of its units arrive late, so these units don't match the r
 | Item-locations with stock | 2 (3 units) |
 | Genesis item-locations | 1 |
 | Lanes | 3 |
-| Capacity days | none (production unlimited) |
+| Capacity resources | none (production unlimited) |
+| Capacity days | 0 |
+| Item-locations made on a resource | 0 of 1 genesis |
 
 ## Output files
 

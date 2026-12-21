@@ -13,6 +13,7 @@ import matplotlib
 
 matplotlib.use("Agg")  # no screen needed
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.dates import AutoDateLocator, DateFormatter  # noqa: E402
 from matplotlib.ticker import FuncFormatter, MaxNLocator  # noqa: E402
 
 DPI = 110
@@ -191,7 +192,8 @@ def chart_pegging(table, path):
     source = defaultdict(Counter)
     for r in rows:
         status = "late" if _num(r["days_late"]) > 0 else "on time"
-        source[f"{r['supply_location']} · {r['supply_type']}"][status] += _num(r["qty"])
+        how = r.get("resource") or r["supply_type"]
+        source[f"{r['supply_location']} · {how}"][status] += _num(r["qty"])
     names = sorted(source, key=lambda s: (-sum(source[s].values()), s))[:10]
     height = 1.6 + 0.42 * max(len(names), 1)
     fig, ax = _figure(height, "Where demand is supplied from", "Units pegged to each supply source")
@@ -216,32 +218,70 @@ def chart_pegging(table, path):
     _save(fig, path)
 
 
+MAX_RESOURCES = 12
+PANEL_IN = 1.35  # height of one resource's panel
+
+
 def chart_capacity(table, path):
-    rows = [r for r in _rows(table) if r["date"]]
-    fig, ax = _figure(3.8, "Production by month", "Units made at genesis locations, against their capacity")
-    used, capacity = Counter(), Counter()
-    limited = False
+    """Small multiples, one panel per resource: capacity used on each date against capacity.
+
+    Panels share the date axis. Each has its own value scale, so a small resource's
+    used-vs-capacity gap stays readable next to a big one. Only usable dates (from the
+    plan start) are drawn.
+    """
+    rows = [r for r in _rows(table) if r["usable"] == "yes"]
+    by_resource = defaultdict(dict)  # resource -> {date: (used, capacity)}
     for r in rows:
-        month = _month_of(r["date"])
-        used[month] += _num(r["used_qty"])
-        if r["capacity_qty"] != "unlimited" and r["usable"] == "yes":
-            capacity[month] += _num(r["capacity_qty"])
-            limited = True
-    months = _months(set(used) | set(capacity))
-    if not months:
-        _empty(ax, "Nothing was produced")
-    else:
-        _monthly_columns(fig, ax, months, [("Used", SLOTS[0], used)])
-        names, colors = ["Used"], [SLOTS[0]]
-        if limited:
-            ax.step(range(len(months)), [capacity.get(m, 0) for m in months], where="mid",
-                    color=SLOTS[1], linewidth=2 * 72 / DPI, solid_joinstyle="round")
-            names.append("Capacity")
-            colors.append(SLOTS[1])
-        else:
-            fig.texts[1].set_text("Units made at genesis locations (capacity is unlimited)")
-        _legend(fig, names, colors, 0.83)
-    fig.subplots_adjust(left=0.06, right=0.99, top=0.72, bottom=0.12)
+        by_resource[r["resource"]][date.fromisoformat(r["date"])] = (_num(r["used_qty"]), _num(r["capacity_qty"]))
+    names = sorted(by_resource)
+    hidden = len(names) - MAX_RESOURCES
+    names = names[:MAX_RESOURCES]
+
+    subtitle = "Capacity used on each date against the capacity available, from the plan start"
+    if hidden > 0:
+        subtitle += f" (first {MAX_RESOURCES} resources; {hidden} more in the table)"
+    if not names:
+        fig, ax = _figure(3.0, "Capacity used by resource", subtitle)
+        _empty(ax, "No usable capacity")
+        fig.subplots_adjust(left=0.06, right=0.99, top=0.72, bottom=0.12)
+        _save(fig, path)
+        return
+
+    header_in, footer_in = 1.3, 0.4
+    height = header_in + footer_in + PANEL_IN * len(names)
+    fig, axes = plt.subplots(len(names), 1, figsize=(WIDTH_IN, height), dpi=DPI,
+                             sharex=True, squeeze=False)
+    axes = [row[0] for row in axes]
+    fig.patch.set_facecolor(SURFACE)
+    fig.text(0.01, 1 - 0.12 / height, "Capacity used by resource", color=INK, fontsize=12,
+             fontweight="bold", va="top")
+    fig.text(0.01, 1 - 0.44 / height, subtitle, color=INK_2, fontsize=10, va="top")
+
+    all_dates = sorted({d for days in by_resource.values() for d in days})
+    gaps = [(b - a).days for a, b in zip(all_dates, all_dates[1:])]
+    step_days = min(gaps) if gaps else 1
+    plot_px = fig.get_figwidth() * DPI * 0.86
+    span_days = max((all_dates[-1] - all_dates[0]).days + step_days, 1)
+    width = min(step_days * 0.7, MAX_BAR_PX / plot_px * span_days)
+
+    for ax, name in zip(axes, names):
+        ax.set_facecolor(SURFACE)
+        days = sorted(by_resource[name])
+        used = [by_resource[name][d][0] for d in days]
+        cap = [by_resource[name][d][1] for d in days]
+        ax.bar(days, used, width, color=SLOTS[0])
+        ax.step(days, cap, where="mid", color=SLOTS[1], linewidth=2 * 72 / DPI, solid_joinstyle="round")
+        total_cap = sum(cap)
+        pct = sum(used) / total_cap * 100 if total_cap else 0
+        ax.set_title(f"{name}  ·  {pct:.1f}% used", loc="left", color=INK, fontsize=10, pad=4)
+        _value_axis(ax)
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=3, integer=True))
+        ax.set_ylim(0, max(cap + used) * 1.15 or 1)
+    axes[-1].xaxis.set_major_formatter(DateFormatter("%b %Y"))
+    axes[-1].xaxis.set_major_locator(AutoDateLocator(maxticks=12))
+    _legend(fig, ["Used", "Capacity"], [SLOTS[0], SLOTS[1]], 1 - 0.72 / height)
+    fig.subplots_adjust(left=0.07, right=0.99, top=1 - header_in / height,
+                        bottom=footer_in / height, hspace=0.55)
     _save(fig, path)
 
 

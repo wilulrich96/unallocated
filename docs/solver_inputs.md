@@ -59,17 +59,34 @@ and production, as in a single-factory plan.
 | priority | *Optional.* Lower numbers are tried first. Blank or missing means 1. |
 
 
-### capacity.csv
+### capacity.csv and item_resource.csv
 
-This file limits production at a genesis location. Without it, a genesis location can
-make any amount on any day from the plan start.
+These two files limit production. Give both or neither. Without them, a genesis location
+can make any amount on any day from the plan start.
+
+`capacity.csv` says how much each resource (a production line, a machine, a crew) can
+do each day:
+
+| column | meaning |
+|---|---|
+| resource | Resource name |
+| date | The day the capacity is available |
+| capacity_qty | Capacity that day. Decimals are allowed, such as 7.5 hours. |
+
+`item_resource.csv` says which resources can make each item, and how much capacity one
+unit uses:
 
 | column | meaning |
 |---|---|
 | item | Item ID |
 | location | A genesis location for the item |
-| date | The day the units are made |
-| capacity_qty | Units that can be made that day |
+| resource | A resource in `capacity.csv` |
+| usage_qty | Optional. Capacity one unit uses. Blank means 1. |
+| priority | Optional whole number, 1 or more. Lower is tried first. Blank means 1. |
+
+An item can have several resources. A genesis item-location with no rows here can make
+any amount. Several items can share one resource: whichever demand line is planned first
+uses the capacity first.
 
 ## How demand is allocated
 
@@ -84,8 +101,12 @@ For each line the engine looks for units in this order:
 
 Units are planned to arrive just in time. Units that can't be ready in time still ship
 as early as possible, and the demand is marked late. Demand with no supply left is
-unfilled. Production uses the latest capacity that's still on time first, then the
-earliest late capacity.
+unfilled.
+
+Production on resources tries every resource, in priority order, on days that are still
+on time (latest day first). Only then does it use late days (earliest first), again in
+priority order. Ties in priority go to the resource name. Only whole units are made, so
+a day with 1.5 capacity left and a usage of 1 makes 1 unit.
 
 The same inputs always give byte-for-byte identical outputs.
 
@@ -95,8 +116,8 @@ The same inputs always give byte-for-byte identical outputs.
 |---|---|
 | `demand_fulfillment.csv` | Demand line: on-time, late and unfilled units, and a status |
 | `planned_shipments.csv` | Shipment: item, lane, ship and arrival dates, and units. Demand lines sharing a lane and dates are combined. |
-| `item_location_pegging.csv` | Units pegged from a supply source to a demand line, with the route and shipment IDs |
-| `capacity_utilization.csv` | Genesis location and production day: capacity, units used and utilization. Only written when `capacity.csv` is given. |
+| `item_location_pegging.csv` | Units pegged from a supply source to a demand line, with the resource used, the route and shipment IDs |
+| `capacity_utilization.csv` | Resource and day: capacity, capacity used, remaining and utilization. Only written when `capacity.csv` is given. |
 | `run_summary.csv` | Overall metric, such as fill rate and units shipped |
 
 ## Running it

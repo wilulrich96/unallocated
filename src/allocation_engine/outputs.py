@@ -11,6 +11,12 @@ def _iso(day):
     return day.isoformat() if day else ""
 
 
+def _qty(value):
+    """A capacity amount without float noise: 12, 0.5, 7.25."""
+    text = format(value, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 def _days_late(arrival, need):
     return max(0, (arrival - need).days)
 
@@ -49,7 +55,7 @@ def build_tables(result):
             )
             pegging_rows.append([
                 d.demand_id, d.item, d.location, _iso(d.need_date), piece.qty,
-                piece.supply_location, piece.supply_type, _iso(piece.supply_date),
+                piece.supply_location, piece.supply_type, piece.resource, _iso(piece.supply_date),
                 route, ids, _iso(arrival), lateness,
             ])
             if lateness:
@@ -76,21 +82,15 @@ def build_tables(result):
         totals["late"] += late
         totals["unfilled"] += unfilled
 
-    # Capacity utilisation for every genesis location (only when capacity.csv gave any limits)
+    # Capacity utilisation for every resource and day in capacity.csv
     capacity_rows = []
-    for key in sorted(inputs.genesis):
-        made = result.production.get(key, {})
-        if key in inputs.capacity:
-            for day, cap in sorted(inputs.capacity[key].items()):
-                used = made.get(day, 0)
-                pct = f"{used / cap * 100:.1f}" if cap else ""
-                usable = "no" if day < inputs.plan_start_date else "yes"
-                capacity_rows.append([key[0], key[1], _iso(day), cap, used, cap - used, pct, usable])
-        elif made:
-            for day, used in sorted(made.items()):
-                capacity_rows.append([key[0], key[1], _iso(day), "unlimited", used, "", "", "yes"])
-        else:
-            capacity_rows.append([key[0], key[1], "", "unlimited", 0, "", "", "yes"])
+    for resource in sorted(inputs.capacity):
+        used_by_day = result.resource_used.get(resource, {})
+        for day, cap in sorted(inputs.capacity[resource].items()):
+            used = used_by_day.get(day, 0)
+            pct = f"{used / cap * 100:.1f}" if cap else ""
+            usable = "no" if day < inputs.plan_start_date else "yes"
+            capacity_rows.append([resource, _iso(day), _qty(cap), _qty(used), _qty(cap - used), pct, usable])
 
     demand_units = sum(d.qty for d in demand)
     filled = totals["on_time"] + totals["late"]
@@ -120,11 +120,11 @@ def build_tables(result):
         ),
         "item_location_pegging.csv": (
             ["demand_id", "item", "demand_location", "need_date", "qty", "supply_location",
-             "supply_type", "supply_date", "route", "shipment_ids", "arrival_date", "days_late"],
+             "supply_type", "resource", "supply_date", "route", "shipment_ids", "arrival_date", "days_late"],
             pegging_rows,
         ),
         "capacity_utilization.csv": (
-            ["item", "location", "date", "capacity_qty", "used_qty", "remaining_qty",
+            ["resource", "date", "capacity_qty", "used_qty", "remaining_qty",
              "utilization_pct", "usable"],
             capacity_rows,
         ),
@@ -148,7 +148,7 @@ OUTPUT_FILES = {
     "demand_fulfillment.csv": "On-time, late and unfilled units for each demand line",
     "planned_shipments.csv": "Every shipment: lane, ship and arrival dates, units",
     "item_location_pegging.csv": "Which supply source each demand line's units came from",
-    "capacity_utilization.csv": "Production at each genesis location against its capacity",
+    "capacity_utilization.csv": "Capacity used on each resource and day",
     "run_summary.csv": "The headline numbers in Results",
 }
 
@@ -208,7 +208,9 @@ def write_summary(tables, inputs, scenario, folder):
         f"| Item-locations with stock | {n(len(inputs.onhand))} ({n(sum(inputs.onhand.values()))} units) |",
         f"| Genesis item-locations | {n(len(inputs.genesis))} |",
         f"| Lanes | {n(len(inputs.lanes))} |",
-        f"| Capacity days | {n(capacity_days) if capacity_days else 'none (production unlimited)'} |",
+        f"| Capacity resources | {n(len(inputs.capacity)) if inputs.capacity else 'none (production unlimited)'} |",
+        f"| Capacity days | {n(capacity_days)} |",
+        f"| Item-locations made on a resource | {n(len(inputs.resources))} of {n(len(inputs.genesis))} genesis |",
         "",
         "## Output files",
         "",

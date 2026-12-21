@@ -30,11 +30,13 @@ Column names must match exactly. Dates are `YYYY-MM-DD` or `M/D/YYYY`, and quant
 | `demand.csv` | yes | `item`, `location`, `need_date`, `demand_qty` | What's needed, where and by when |
 | `item_location.csv` | yes | `item`, `location`, `genesis`, `onhand_qty` | Stock on hand, and whether a location can make the item (`genesis` TRUE/FALSE) |
 | `lanes.csv` | no | `item`, `from_location`, `to_location`, `lead_time_days`, optional `priority` | Which locations ship to each other. Lower `priority` is tried first. Leave it out for a single-location plan. |
-| `capacity.csv` | no | `item`, `location`, `date`, `capacity_qty` | Limits on what a genesis location can make each day. Without it, production is unlimited. |
+| `capacity.csv` | no | `resource`, `date`, `capacity_qty` | Capacity of each resource (such as a production line) each day. Without it, production is unlimited. |
+| `item_resource.csv` | with `capacity.csv` | `item`, `location`, `resource`, optional `usage_qty` and `priority` | Which resources make each item, and how much capacity one unit uses (blank means 1). |
 
 ## How it allocates
 - Demand is filled by need date, then item, location and line number.
 - For each demand line: stock at the location first, then production if it's a genesis location, then upstream lanes in priority order.
+- Production on resources uses on-time capacity on every resource (in priority order) before any late capacity. Items sharing a resource take capacity in the order their demand is planned.
 - Units arrive just in time where possible. Late units still ship and are marked late; demand with no supply is marked unfilled.
 - The same inputs always give identical outputs.
 
@@ -44,7 +46,7 @@ Column names must match exactly. Dates are `YYYY-MM-DD` or `M/D/YYYY`, and quant
 | `demand_fulfillment.csv` | Demand line: on-time, late and unfilled units, and a status |
 | `planned_shipments.csv` | Shipment: item, lane, ship and arrival dates, and units |
 | `item_location_pegging.csv` | Units pegged from a supply source to a demand line, with the route taken |
-| `capacity_utilization.csv` | Genesis location and day: capacity, units used and utilization. Only written when `capacity.csv` is given. |
+| `capacity_utilization.csv` | Resource and day: capacity, capacity used and utilization. Only written when `capacity.csv` is given. |
 | `run_summary.csv` | Overall metric, such as fill rate and units shipped |
 
 ## Running it

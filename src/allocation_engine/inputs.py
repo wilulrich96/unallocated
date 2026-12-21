@@ -8,6 +8,7 @@ import csv
 import re
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 REQUIRED_FILES = ("demand.csv", "item_location.csv", "settings.csv")
@@ -17,7 +18,8 @@ COLUMNS = {
     "demand.csv": (("item", "location", "need_date", "demand_qty"), ()),
     "item_location.csv": (("item", "location", "genesis", "onhand_qty"), ()),
     "lanes.csv": (("item", "from_location", "to_location", "lead_time_days"), ("priority",)),
-    "capacity.csv": (("item", "location", "date", "capacity_qty"), ()),
+    "capacity.csv": (("resource", "date", "capacity_qty"), ()),
+    "item_resource.csv": (("item", "location", "resource"), ("usage_qty", "priority")),
     "settings.csv": (("setting", "value"), ()),
 }
 
@@ -51,6 +53,16 @@ class Lane:
     line: int  # last tie-break, so the order never depends on anything but the file
 
 
+@dataclass(frozen=True)
+class ResourceUse:
+    """One way to make an item: on this resource, using usage_qty capacity per unit."""
+
+    resource: str
+    usage_qty: Decimal
+    priority: int
+    line: int  # last tie-break, so the order never depends on anything but the file
+
+
 @dataclass
 class Inputs:
     plan_start_date: date
@@ -58,7 +70,8 @@ class Inputs:
     onhand: dict  # (item, location) -> units on hand at the plan start
     genesis: set  # {(item, location)} that can make new units
     lanes: list
-    capacity: dict = field(default_factory=dict)  # (item, location) -> {date: units}
+    capacity: dict = field(default_factory=dict)  # resource -> {date: Decimal capacity}
+    resources: dict = field(default_factory=dict)  # (item, location) -> [ResourceUse]
 
 
 _ISO = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
@@ -101,6 +114,21 @@ class _Checker:
         if re.fullmatch(r"-?\d+", value) and int(value) >= minimum:
             return int(value)
         self.add(where, f"{column} must be a whole number of at least {minimum}, got {value!r}")
+        return None
+
+    def number(self, where, row, column, minimum, blank_as=None, above=False):
+        """A decimal number such as 12 or 0.5, at least `minimum` (or above it)."""
+        value = row[column]
+        if value == "" and blank_as is not None:
+            return blank_as
+        try:
+            parsed = Decimal(value)
+        except InvalidOperation:
+            parsed = None
+        if parsed is not None and parsed.is_finite() and (parsed > minimum if above else parsed >= minimum):
+            return parsed
+        rule = f"more than {minimum}" if above else f"at least {minimum}"
+        self.add(where, f"{column} must be a number {rule}, got {value!r}")
         return None
 
     def a_date(self, where, row, column):
@@ -225,22 +253,44 @@ def load_inputs(inputs_dir):
             )
         )
 
-    # capacity.csv (optional)
-    capacity = {}
+    # capacity.csv and item_resource.csv (optional, but each needs the other)
+    capacity, resources = {}, {}
     capacity_path = inputs_dir / "capacity.csv"
-    if capacity_path.is_file():
+    mapping_path = inputs_dir / "item_resource.csv"
+    if capacity_path.is_file() != mapping_path.is_file():
+        have, need = ("capacity.csv", "item_resource.csv") if capacity_path.is_file() else (
+            "item_resource.csv", "capacity.csv")
+        check.add(have, f"needs {need} too, to know which items use which resources")
+    elif capacity_path.is_file():
         for line_no, row in _read(capacity_path, check):
             where = f"capacity.csv line {line_no}"
-            key = (check.text(where, row, "item"), check.text(where, row, "location"))
+            resource = check.text(where, row, "resource")
             day = check.a_date(where, row, "date")
-            qty = check.whole_number(where, row, "capacity_qty", 0)
+            qty = check.number(where, row, "capacity_qty", 0)
+            if day in capacity.get(resource, {}):
+                check.add(where, f"capacity for {resource} on {day} is listed twice")
+            elif resource and day and qty is not None:
+                capacity.setdefault(resource, {})[day] = qty
+
+        seen = {}
+        for line_no, row in _read(mapping_path, check):
+            where = f"item_resource.csv line {line_no}"
+            key = (check.text(where, row, "item"), check.text(where, row, "location"))
+            resource = check.text(where, row, "resource")
+            usage = check.number(where, row, "usage_qty", 0, blank_as=Decimal(1), above=True)
+            priority = check.whole_number(where, row, "priority", 1, blank_as=1)
             if key[0] and key[1] and key not in genesis:
                 check.add(where, f"{key[1]} isn't a genesis location for {key[0]} in item_location.csv")
-            elif day in capacity.get(key, {}):
-                check.add(where, f"capacity for {key[0]} at {key[1]} on {day} is listed twice")
-            else:
-                capacity.setdefault(key, {})[day] = qty
+            elif resource and resource not in capacity:
+                check.add(where, f"resource {resource!r} has no capacity in capacity.csv")
+            elif (key, resource) in seen:
+                check.add(where, f"{key[0]} at {key[1]} on {resource} is already listed on line {seen[key, resource]}")
+            elif resource:
+                seen[key, resource] = line_no
+                resources.setdefault(key, []).append(ResourceUse(resource, usage, priority, line_no))
+        for key in resources:
+            resources[key].sort(key=lambda use: (use.priority, use.resource, use.line))
 
     if check.problems:
         raise InputError(check.problems)
-    return Inputs(plan_start_date, demand, onhand, genesis, lanes, capacity)
+    return Inputs(plan_start_date, demand, onhand, genesis, lanes, capacity, resources)

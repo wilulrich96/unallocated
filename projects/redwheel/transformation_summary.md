@@ -11,12 +11,13 @@ marked **Assumption** below so it's clear what the data says and what's inferred
 | `settings.csv` | 1 | Plan start 2026-09-07 |
 | `item_location.csv` | 20 | 10 SKUs at `RENO-FG` (genesis) and `CMH-DC`, with snapshot stock |
 | `lanes.csv` | 40 | `RENO-FG` → `CMH-DC` → one customer node per channel |
-| `capacity.csv` | 1,210 | Weekly build capacity per SKU at `RENO-FG`, 2026-09-07 to 2028-12-25 |
+| `capacity.csv` | 484 | Weekly build capacity per line resource, 2026-09-07 to 2028-12-25 |
+| `item_resource.csv` | 10 | Which line resource builds each SKU at `RENO-FG` |
 | `demand.csv` | 3,886 | 256 backlog lines and 3,630 forecast lines, by Monday week |
 | `demand_detail.csv` | 3,886 | Reference only: channel, backlog or forecast, and source file for each demand line |
-| `sku_master.csv` | 10 | Reference only: SKU attributes, line and capacity share |
+| `sku_master.csv` | 10 | Reference only: SKU attributes, line and resource |
 
-The solver reads the first five. It ignores the two reference files. Their `demand_id`
+The solver reads the first six. It ignores the two reference files. Their `demand_id`
 matches the IDs in the solver outputs.
 
 ## Network
@@ -62,21 +63,22 @@ matches the IDs in the solver outputs.
 location.
 
 - **Location (Assumption):** all capacity is at `RENO-FG`.
-- **Split by SKU (Assumption):** the engine limits capacity per SKU, so each SKU gets a fixed
-  share of its line's weekly capacity, equal to its share of the line's demand in the plan.
-  Rounding keeps each week's total equal to the line's capacity.
+- **Lines are resources:** each line's weekly capacity goes into `capacity.csv` as is, and
+  `item_resource.csv` maps every SKU to its line, using one unit of capacity per bike.
+- **Shared capacity:** SKUs on the same line share it. Whichever demand is planned first
+  (earliest need date) uses the capacity first.
+- **One line per SKU (Assumption):** no SKU can be built on another line, so each has one
+  resource at priority 1.
 
-| line | SKU shares |
-|---|---|
-| mtb/base | RW-9324 (18.9%), RW-9901 (81.1%) |
-| mtb/carbon | RW-4418 (42.0%), RW-6416 (25.1%), RW-9304 (32.9%) |
-| road/base | RW-7298 (37.5%), RW-9835 (62.5%) |
-| road/carbon | RW-1378 (25.2%), RW-2984 (42.4%), RW-3980 (32.4%) |
+| resource | SKUs built on it | capacity units in plan |
+|---|---|---|
+| `MTB-BASE` | RW-9324, RW-9901 | 16,505 |
+| `MTB-CARBON` | RW-4418, RW-6416, RW-9304 | 64,535 |
+| `ROAD-BASE` | RW-7298, RW-9835 | 14,795 |
+| `ROAD-CARBON` | RW-1378, RW-2984, RW-3980 | 27,315 |
 
 ## Known limits
 
-- **Capacity can't move between SKUs:** a fixed split means unused capacity for one SKU
-  can't be given to another SKU on the same line.
 - **Orders aren't ranked ahead of forecast:** the engine fills demand by need date, so open
   orders only go first when they're due first. Your notes want all orders before forecast.
 - **Weeks-of-supply targets (road 8 weeks (2026–2027), 10 weeks (2028); MTB base 12 weeks; MTB carbon 15 weeks):** these aren't inputs yet. The engine fills

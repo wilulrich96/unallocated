@@ -122,21 +122,80 @@ A,slow,store,9,1
             item_location_csv="item,location,genesis,onhand_qty\nA,plant,TRUE,",
             lanes_csv="item,from_location,to_location,lead_time_days\nA,plant,store,0",
             capacity_csv="""
-item,location,date,capacity_qty
-A,plant,2024-04-01,9
-A,plant,2024-05-10,2
-A,plant,2024-05-20,3
-A,plant,2024-06-10,4
+resource,date,capacity_qty
+line1,2024-04-01,9
+line1,2024-05-10,2
+line1,2024-05-20,3
+line1,2024-06-10,4
 """,
+            item_resource_csv="item,location,resource\nA,plant,line1",
             demand_csv="item,location,need_date,demand_qty\nA,store,2024-05-25,10",
         )
         out = run_project(folder)
-        cap = [(r["date"], r["used_qty"], r["usable"]) for r in read(out, "capacity_utilization.csv")]
+        cap = [(r["resource"], r["date"], r["used_qty"], r["usable"]) for r in read(out, "capacity_utilization.csv")]
         # latest on-time capacity first, then the earliest late capacity; capacity before the start is unusable
-        self.assertEqual(cap, [("2024-04-01", "0", "no"), ("2024-05-10", "2", "yes"),
-                               ("2024-05-20", "3", "yes"), ("2024-06-10", "4", "yes")])
+        self.assertEqual(cap, [("line1", "2024-04-01", "0", "no"), ("line1", "2024-05-10", "2", "yes"),
+                               ("line1", "2024-05-20", "3", "yes"), ("line1", "2024-06-10", "4", "yes")])
+        pegs = {r["resource"] for r in read(out, "item_location_pegging.csv")}
+        self.assertEqual(pegs, {"line1"})
         row = read(out, "demand_fulfillment.csv")[0]
         self.assertEqual((row["on_time_qty"], row["late_qty"], row["unfilled_qty"]), ("5", "4", "1"))
+
+    def test_items_share_a_resource_first_come(self):
+        folder = self.project(
+            item_location_csv="item,location,genesis,onhand_qty\nA,plant,TRUE,\nB,plant,TRUE,",
+            lanes_csv="item,from_location,to_location,lead_time_days\nA,plant,store,0\nB,plant,store,0",
+            capacity_csv="resource,date,capacity_qty\nline1,2024-06-01,10",
+            item_resource_csv="item,location,resource,usage_qty\nA,plant,line1,\nB,plant,line1,2",
+            demand_csv="item,location,need_date,demand_qty\nB,store,2024-06-05,4\nA,store,2024-06-10,5",
+        )
+        out = run_project(folder)
+        filled = {r["item"]: (r["on_time_qty"], r["unfilled_qty"]) for r in read(out, "demand_fulfillment.csv")}
+        # B is needed first and takes 4 x 2 = 8 of the 10; A gets the 2 that are left
+        self.assertEqual(filled, {"B": ("4", "0"), "A": ("2", "3")})
+        cap = read(out, "capacity_utilization.csv")[0]
+        self.assertEqual((cap["used_qty"], cap["remaining_qty"], cap["utilization_pct"]), ("10", "0", "100.0"))
+
+    def test_resources_tried_in_priority_order(self):
+        folder = self.project(
+            item_location_csv="item,location,genesis,onhand_qty\nA,plant,TRUE,",
+            lanes_csv="item,from_location,to_location,lead_time_days\nA,plant,store,0",
+            capacity_csv="""
+resource,date,capacity_qty
+fast,2024-06-01,3
+slow,2024-06-01,10
+late_line,2024-07-01,10
+""",
+            item_resource_csv="""
+item,location,resource,usage_qty,priority
+A,plant,slow,0.5,2
+A,plant,fast,,1
+A,plant,late_line,,1
+""",
+            demand_csv="item,location,need_date,demand_qty\nA,store,2024-06-10,30",
+        )
+        out = run_project(folder)
+        used = {r["resource"]: r["used_qty"] for r in read(out, "capacity_utilization.csv")}
+        # on-time capacity on any resource comes before late capacity, even at the same priority:
+        # fast makes 3, slow makes 20 at 0.5 each, then late_line makes the last 7
+        self.assertEqual(used, {"fast": "3", "slow": "10", "late_line": "7"})
+        row = read(out, "demand_fulfillment.csv")[0]
+        self.assertEqual((row["on_time_qty"], row["late_qty"]), ("23", "7"))
+
+    def test_capacity_needs_its_mapping(self):
+        folder = self.project(demand_csv="item,location,need_date,demand_qty\nA,store,2024-06-30,1",
+                              capacity_csv="resource,date,capacity_qty\nline1,2024-06-01,5")
+        with self.assertRaises(InputError) as caught:
+            run_project(folder)
+        self.assertIn("capacity.csv: needs item_resource.csv too", str(caught.exception))
+        folder = self.project(demand_csv="item,location,need_date,demand_qty\nA,store,2024-06-30,1",
+                              capacity_csv="resource,date,capacity_qty\nline1,2024-06-01,5",
+                              item_resource_csv="item,location,resource,usage_qty\nA,plant,line2,0")
+        with self.assertRaises(InputError) as caught:
+            run_project(folder)
+        text = str(caught.exception)
+        self.assertIn("item_resource.csv line 2: usage_qty must be a number more than 0", text)
+        self.assertIn("item_resource.csv line 2: resource 'line2' has no capacity in capacity.csv", text)
 
     def test_loops_in_lanes_do_not_hang(self):
         folder = self.project(
@@ -167,7 +226,8 @@ A,dc,2024-06-30,1
         folder = self.project(
             settings_csv="setting,value\nplan_start_date,2024-13-01\ncolour,red",
             demand_csv="item,location,need_date,demand_qty,notes\nA,store,2024-06-30,1,x",
-            capacity_csv="item,location,date,capacity_qty\nA,dc,2024-06-01,5",
+            capacity_csv="resource,date,capacity_qty\nline1,2024-06-01,5",
+            item_resource_csv="item,location,resource\nA,dc,line1",
         )
         with self.assertRaises(InputError) as caught:
             run_project(folder)
@@ -175,7 +235,7 @@ A,dc,2024-06-30,1
         self.assertIn("settings.csv line 2: value must be a date", text)
         self.assertIn("settings.csv line 3: unknown setting 'colour'", text)
         self.assertIn("demand.csv: unknown column(s): notes", text)
-        self.assertIn("capacity.csv line 2: dc isn't a genesis location for A", text)
+        self.assertIn("item_resource.csv line 2: dc isn't a genesis location for A", text)
         self.assertFalse((folder / "solver_outputs").exists(), "nothing is written when inputs are bad")
 
     def test_missing_file(self):

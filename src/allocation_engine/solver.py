@@ -4,7 +4,10 @@ Demand is filled one line at a time, in a fixed order: need date, then item, loc
 and line number. For each line the solver looks for units in this order:
 
 1. Stock on hand at the demand location.
-2. New production, if the location is a genesis location for the item.
+2. New production, if the location is a genesis location for the item. Without an
+   item_resource.csv row, production is unlimited and just in time. Otherwise each
+   resource is tried in priority order, first on days that are on time (latest first),
+   then on late days (earliest first). Each unit made uses usage_qty of the resource.
 3. Each lane into the location, lowest `priority` first (ties: shortest lead time,
    then from_location, then line number). The upstream location is searched the same
    way, so the search walks up the network one level at a time.
@@ -16,6 +19,7 @@ set ordering, so the same inputs always give the same plan.
 
 from dataclasses import dataclass, field
 from datetime import timedelta
+from decimal import ROUND_FLOOR
 
 
 @dataclass(frozen=True)
@@ -38,6 +42,7 @@ class Piece:
     supply_location: str
     supply_type: str  # "on hand" or "production"
     supply_date: object
+    resource: str = ""  # the resource used, for production on a limited resource
     hops: list = field(default_factory=list)
 
 
@@ -46,6 +51,7 @@ class Result:
     inputs: object
     pieces: dict  # demand_id -> [Piece]
     production: dict  # (item, location) -> {date: units made}
+    resource_used: dict  # resource -> {date: capacity used}
 
 
 class _Solver:
@@ -53,11 +59,12 @@ class _Solver:
         self.inputs = inputs
         self.start = inputs.plan_start_date
         self.onhand = dict(inputs.onhand)
-        # remaining capacity, oldest date first; missing key = unlimited
+        # remaining capacity per resource, oldest date first
         self.capacity = {
-            key: dict(sorted(days.items())) for key, days in inputs.capacity.items()
+            resource: dict(sorted(days.items())) for resource, days in inputs.capacity.items()
         }
         self.production = {}
+        self.resource_used = {}
         self.inbound = {}
         for lane in sorted(
             inputs.lanes,
@@ -83,22 +90,35 @@ class _Solver:
 
         # 2. Production at a genesis location
         if qty and key in self.inputs.genesis:
-            if key not in self.capacity:  # unlimited: make it just in time
+            uses = self.inputs.resources.get(key)
+            if not uses:  # unlimited: make it just in time
                 day = max(need_by, self.start)
                 self.make(item, location, day, qty)
                 pieces.append(Piece(qty, day, location, "production", day))
                 qty = 0
             else:
-                days = [d for d in self.capacity[key] if d >= self.start]
-                on_time = [d for d in reversed(days) if d <= need_by]  # latest first
-                late = [d for d in days if d > need_by]  # earliest first
-                for day in on_time + late:
-                    take = min(qty, self.capacity[key][day])
-                    if take:
-                        self.capacity[key][day] -= take
-                        self.make(item, location, day, take)
-                        pieces.append(Piece(take, day, location, "production", day))
-                        qty -= take
+                # On-time days on every resource before any late day, so a lower-priority
+                # resource that's on time beats a higher-priority one that's late
+                for late in (False, True):
+                    for use in uses:
+                        days = [d for d in self.capacity[use.resource] if d >= self.start]
+                        days = [d for d in days if d > need_by] if late else [
+                            d for d in reversed(days) if d <= need_by]
+                        for day in days:
+                            fits = (self.capacity[use.resource][day] / use.usage_qty).to_integral_value(ROUND_FLOOR)
+                            take = min(qty, int(fits))
+                            if take:
+                                used = take * use.usage_qty
+                                self.capacity[use.resource][day] -= used
+                                spent = self.resource_used.setdefault(use.resource, {})
+                                spent[day] = spent.get(day, 0) + used
+                                self.make(item, location, day, take)
+                                pieces.append(Piece(take, day, location, "production", day, use.resource))
+                                qty -= take
+                            if not qty:
+                                break
+                        if not qty:
+                            break
                     if not qty:
                         break
 
@@ -134,4 +154,4 @@ def solve(inputs):
         pieces[demand.demand_id] = solver.source(
             demand.item, demand.location, demand.qty, demand.need_date, frozenset()
         )
-    return Result(inputs, pieces, solver.production)
+    return Result(inputs, pieces, solver.production, solver.resource_used)
